@@ -52,6 +52,10 @@ projects has a NOTICE file there.
 Speaker diarization is compiled into `sherpa-onnx-c-api.dll` (its `SherpaOnnxCreateOfflineSpeakerDiarization` entry
 points are there), so hclust-cpp is in it.
 
+`sherpa-onnx.node` is built with node-addon-api 8.x (`scripts/node-addon-api/package.json`: `^8.3.0`), whose C++
+header templates are compiled into it: MIT, Copyright (c) 2017 Node.js API collaborators,
+`node-addon-api-8-LICENSE.md` (taken at v8.3.0 `398eec6b`; the file is the same in every 8.x release up to v8.9.2).
+
 **Second Eigen, in `sherpa-onnx-c-api.dll` (MPL-2.0 §3.2).** kaldi-decoder compiles `eigen.cc` against Eigen. In this
 build the Eigen comes from sherpa-onnx's own `cmake/eigen.cmake` (it is found before kaldi-decoder's): Eigen 5.0.1,
 not modified, source at https://gitlab.com/libeigen/eigen/-/tree/5.0.1, archive
