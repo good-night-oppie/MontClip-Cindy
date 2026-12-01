@@ -50,8 +50,13 @@ async function fetchPinned(pin, cache, get) {
     try { check(file, pin); return file; } catch { fs.rmSync(file, { force: true }); }
   }
   const part = file + ".part";
-  fs.rmSync(part, { force: true });
-  await get(pin.url, part);
+  // a failed download (network, or a GitHub release-asset host answering e.g. HTTP 618) is tried again, up to three
+  // times; bytes that arrive but differ from the pin are never retried — they stop the build at once
+  for (let attempt = 1; ; attempt++) {
+    fs.rmSync(part, { force: true });
+    try { await get(pin.url, part); break; }
+    catch (e) { if (attempt >= 3) throw e; await new Promise((r) => setTimeout(r, attempt * 2000)); }
+  }
   try { check(part, pin); } catch (e) { fs.rmSync(part, { force: true }); throw e; }
   fs.renameSync(part, file);
   return file;
