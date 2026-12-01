@@ -4,7 +4,7 @@
 // data/asr through asr-install.cjs, only what is missing.
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), os = require("node:os"), crypto = require("node:crypto");
-const { prepareAudition } = require("../tools/audition-build.cjs");
+const { prepareAudition, fetchPinned } = require("../tools/audition-build.cjs");
 const { auditionRuntime, installAudition } = require("../node/audition.cjs");
 const ROOT = path.resolve(__dirname, "..");
 const BUNDLE = path.join(ROOT, "dist", "montclip", "node", "audition");
@@ -33,6 +33,21 @@ test("a download that differs from its pin stops the build and is not kept", asy
     assert.deepEqual(fs.readdirSync(cache), [], "nothing unchecked stays in the cache");
     assert.deepEqual(fs.readdirSync(out), [], "nothing is shipped");
   } finally { fs.rmSync(cache, { recursive: true, force: true }); fs.rmSync(out, { recursive: true, force: true }); }
+});
+
+test("a failed download is tried again; a wrong download is not", async () => {
+  const cache = tmp("audition-retry-"), pin = pins.model;
+  try {
+    let calls = 0;
+    const flaky = async (url, to) => { if (++calls === 1) throw new Error(url + ": HTTP 618"); fs.writeFileSync(to, "not the pinned bytes"); };
+    await assert.rejects(fetchPinned(pin, cache, flaky), (e) => e.code === "AUDITION_PIN_MISMATCH");
+    assert.equal(calls, 2, "one retry after the failed download, none after the wrong bytes");
+    calls = 0;
+    const down = async () => { calls++; throw new Error("HTTP 503"); };
+    await assert.rejects(fetchPinned(pin, cache, down), /HTTP 503/);
+    assert.equal(calls, 3, "three attempts, then the build stops");
+    assert.deepEqual(fs.readdirSync(cache), []);
+  } finally { fs.rmSync(cache, { recursive: true, force: true }); }
 });
 
 test("the built package carries exactly the pinned bytes and the full ONNX Runtime notices", (t) => {
