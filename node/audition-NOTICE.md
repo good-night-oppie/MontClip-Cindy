@@ -40,7 +40,9 @@ projects has a NOTICE file there.
 | Component | Version (commit) | Licence | File in `licenses/` |
 |---|---|---|---|
 | kaldi-native-fbank | v1.22.4 (`95032e22`) | Apache-2.0 | `kaldi-native-fbank-1.22.4-LICENSE.txt` |
-| kaldi-decoder (with kaldifst) | v0.3.0 (`62fda2d7`) | Apache-2.0 | `kaldi-decoder-0.3.0-LICENSE.txt` |
+| kissfft (through kaldi-native-fbank, `KISSFFT_STATIC`) | `febd4cae` | BSD-3-Clause, Copyright (c) 2003-2010 Mark Borgerding | `kissfft-febd4cae-COPYING.txt`, `kissfft-febd4cae-BSD-3-Clause.txt` |
+| kaldi-decoder | v0.3.0 (`62fda2d7`) | Apache-2.0 | `kaldi-decoder-0.3.0-LICENSE.txt` |
+| kaldifst (through kaldi-decoder) | v1.8.0 (`ab5bdd01`) | Apache-2.0, with the Kaldi "Legal Notices" on copyright | `kaldifst-1.8.0-LICENSE.txt` |
 | OpenFst (csukuangfj/openfst) | v1.8.5-2026-07-09 (`f702a631`) | Apache-2.0, Copyright 2005-2026 Google LLC | `openfst-1.8.5-2026-07-09-COPYING.txt`, `openfst-1.8.5-2026-07-09-AUTHORS.txt` |
 | simple-sentencepiece | v0.7 (`62dd423d`) | Apache-2.0 | `simple-sentencepiece-0.7-LICENSE.txt` |
 | utf8proc | v2.12.0 (`79cdd5ab`) | MIT (current maintainers), MIT (original, Public Software Group e. V.), Unicode data licence | `utf8proc-2.12.0-LICENSE.md` |
@@ -49,6 +51,12 @@ projects has a NOTICE file there.
 
 Speaker diarization is compiled into `sherpa-onnx-c-api.dll` (its `SherpaOnnxCreateOfflineSpeakerDiarization` entry
 points are there), so hclust-cpp is in it.
+
+**Second Eigen, in `sherpa-onnx-c-api.dll` (MPL-2.0 §3.2).** kaldi-decoder compiles `eigen.cc` against Eigen. In this
+build the Eigen comes from sherpa-onnx's own `cmake/eigen.cmake` (it is found before kaldi-decoder's): Eigen 5.0.1,
+not modified, source at https://gitlab.com/libeigen/eigen/-/tree/5.0.1, archive
+https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz (SHA-256
+`e9c326dc8c05cd1e044c71f30f1b2e34a6161a3b6ecf445d56b53ff1669e3dec`, the hash sherpa-onnx pins).
 
 ONNX Runtime at `33ca9628` (`cmake/deps.txt`) builds in, among others: abseil-cpp 20250814.0 (Apache-2.0), protobuf
 v21.12 (BSD-3-Clause), onnx v1.22.0 (Apache-2.0), flatbuffers v23.5.26 (Apache-2.0), re2 2024-07-02 (BSD-3-Clause),
