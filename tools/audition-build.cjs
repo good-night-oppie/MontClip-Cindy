@@ -11,6 +11,7 @@ const os = require("node:os");
 const https = require("node:https");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
+const { pipeline } = require("node:stream/promises");
 const { tarPath } = require("../node/asr-install.cjs");
 
 const digest = (file, algo, enc = "hex") => crypto.createHash(algo).update(fs.readFileSync(file)).digest(enc);
@@ -25,10 +26,20 @@ function download(url, to, hops = 0) {
         res.resume(); return resolve(download(new URL(res.headers.location, url).href, to, hops + 1));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error(url + ": HTTP " + res.statusCode)); }
-      const out = fs.createWriteStream(to);
-      res.pipe(out); out.on("finish", () => out.close(resolve)); out.on("error", reject); res.on("error", reject);
+      saveResponse(res, to).then(resolve, reject);
     }).on("error", reject);
   });
+}
+
+/** a response body into a file; settles only once the file is closed, also when the body fails half way, so a retry
+ *  never meets a still-open partial file (depending on the Windows file system it cannot be deleted or recreated) and
+ *  no old stream writes into the new one */
+async function saveResponse(body, to) {
+  const out = fs.createWriteStream(to);
+  const closed = () => out.closed ? Promise.resolve() : new Promise((r) => out.once("close", r));
+  try { await pipeline(body, out); }
+  catch (e) { out.destroy(); await closed(); throw e; }
+  await closed();
 }
 
 function check(file, pin) {
@@ -120,4 +131,4 @@ async function prepareAudition({ root, out, cache, get = download, tar = tarPath
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 }
 
-module.exports = { prepareAudition, check, fetchPinned, download };
+module.exports = { prepareAudition, check, fetchPinned, download, saveResponse };
