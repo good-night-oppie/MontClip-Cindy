@@ -66,9 +66,12 @@ async function cdp(wsUrl) {
     const open = async () => { await ed.eval(`document.querySelector("dialog.sentence-dialog[open]")?.close();showSentenceSelection();true`); await sleep(500);
       await ed.eval(`document.querySelectorAll("dialog.sentence-dialog[open] [data-sentences] input")[0].click();true`); await sleep(200); };
     const listen = async (button) => {
+      // the playhead is left where the last audition stopped, and the extended one reads its sound before it moves the
+      // playhead: start from 0 and count only what is played, or the previous stop is read as this one
+      await ed.eval(`setTime(0);true`); await sleep(150);
       await ed.eval(`document.querySelector("dialog.sentence-dialog[open] [data-${button}]").click();true`);
       let far = 0, startedAt = Date.now(), started = null;
-      for (let k = 0; k < 120; k++) { await sleep(100); const [t, p] = await ed.eval(`[state.time, state.playing]`); if (p && started === null) started = Date.now() - startedAt; far = Math.max(far, t); if (k > 20 && !p) break; }
+      for (let k = 0; k < 120; k++) { await sleep(100); const [t, p] = await ed.eval(`[state.time, state.playing]`); if (p && started === null) started = Date.now() - startedAt; if (started !== null) far = Math.max(far, t); if (k > 20 && !p && started !== null) break; }
       await ed.eval(`document.querySelector("dialog.sentence-dialog[open] [data-stop]").click();true`); await sleep(200);
       return Math.round(far * 1000) / 1000;
     };
