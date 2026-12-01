@@ -82,18 +82,27 @@ test("a body that fails half way: the partial file is closed, removed and the re
   } finally { fs.rmSync(cache, { recursive: true, force: true }); }
 });
 
-test("the built package carries exactly the pinned bytes and the full ONNX Runtime notices", (t) => {
+test("the built package carries exactly the pinned bytes, the ONNX Runtime LICENSE and notices, and the built-in components' licences", (t) => {
   if (!fs.existsSync(BUNDLE)) return t.skip("build.cjs has not run");
-  const want = [...pins.npm, pins.model, { name: pins.ortBuild.notices.shipAs, ...pins.ortBuild.notices }];
-  for (const p of want) {
+  const top = [...pins.npm, pins.model];
+  // QQ 7295690663: the ORT archive's own LICENSE and ThirdPartyNotices, the statically linked components' licence files,
+  // and the Eigen patches ONNX Runtime applies (MPL-2.0 source of the modified files)
+  const texts = [{ name: pins.ortBuild.notices.shipAs, ...pins.ortBuild.notices }, { name: pins.ortBuild.license.shipAs, ...pins.ortBuild.license },
+    ...pins.texts.map((x) => ({ ...x, name: x.shipAs }))];
+  for (const p of [...top, ...texts]) {
     const f = path.join(BUNDLE, p.name);
     assert.equal(fs.statSync(f).size, p.bytes, p.name);
     assert.equal(sha(f), p.sha256, p.name);
   }
-  assert.deepEqual(fs.readdirSync(BUNDLE).sort(), [...want.map((p) => p.name), "NOTICE.md", "audition-pins.json"].sort());
+  assert.deepEqual(fs.readdirSync(BUNDLE).sort(), [...top.map((p) => p.name), "NOTICE.md", "audition-pins.json", "licenses"].sort());
+  assert.deepEqual(fs.readdirSync(path.join(BUNDLE, "licenses")).sort(), texts.map((p) => p.name.replace(/^licenses\//, "")).sort());
+  assert.equal(texts.length, 12, "ORT LICENSE + notices, 8 component licence files, 2 Eigen patches");
   const notice = fs.readFileSync(path.join(BUNDLE, "NOTICE.md"), "utf8");
   assert.match(notice, /csukuangfj/); assert.match(notice, /not show the build is safe/); assert.doesNotMatch(notice, /signed by Microsoft|issued by Microsoft\b(?! this)/i);
   assert.match(notice, /eigen-mirror\/eigen\/tree\/1d8b82b0740839c0de7f1242a3585e3390ff5f33/);
+  for (const p of texts) assert.ok(notice.includes(p.name.replace(/^licenses\//, "")), "NOTICE names " + p.name);
+  for (const u of pins.texts.filter((x) => x.name.endsWith(".patch")))
+    assert.ok(notice.includes(u.url.replace("https://raw.githubusercontent.com/csukuangfj/onnxruntime/", "https://github.com/csukuangfj/onnxruntime/blob/")), "NOTICE says where " + u.name + " is");
 });
 
 test("the worker installs only on win32-x64, through installAsr, with the speech download's own pins", () => {
