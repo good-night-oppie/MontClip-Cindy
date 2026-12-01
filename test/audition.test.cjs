@@ -96,10 +96,12 @@ test("the built package carries exactly the pinned bytes, the ONNX Runtime LICEN
   }
   assert.deepEqual(fs.readdirSync(BUNDLE).sort(), [...top.map((p) => p.name), "NOTICE.md", "audition-pins.json", "licenses"].sort());
   assert.deepEqual(fs.readdirSync(path.join(BUNDLE, "licenses")).sort(), texts.map((p) => p.name.replace(/^licenses\//, "")).sort());
-  assert.equal(texts.length, 12, "ORT LICENSE + notices, 8 component licence files, 2 Eigen patches");
+  assert.equal(texts.length, 15, "ORT LICENSE + notices, 11 component licence files, 2 Eigen patches");
   const notice = fs.readFileSync(path.join(BUNDLE, "NOTICE.md"), "utf8");
   assert.match(notice, /csukuangfj/); assert.match(notice, /not show the build is safe/); assert.doesNotMatch(notice, /signed by Microsoft|issued by Microsoft\b(?! this)/i);
   assert.match(notice, /eigen-mirror\/eigen\/tree\/1d8b82b0740839c0de7f1242a3585e3390ff5f33/);
+  // the second, unmodified Eigen that kaldi-decoder compiles in (sherpa-onnx's cmake/eigen.cmake pin)
+  assert.match(notice, /eigen-5\.0\.1\.tar\.gz \(SHA-256\s+`e9c326dc8c05cd1e044c71f30f1b2e34a6161a3b6ecf445d56b53ff1669e3dec`/);
   for (const p of texts) assert.ok(notice.includes(p.name.replace(/^licenses\//, "")), "NOTICE names " + p.name);
   for (const u of pins.texts.filter((x) => x.name.endsWith(".patch")))
     assert.ok(notice.includes(u.url.replace("https://raw.githubusercontent.com/csukuangfj/onnxruntime/", "https://github.com/csukuangfj/onnxruntime/blob/")), "NOTICE says where " + u.name + " is");
