@@ -93,7 +93,8 @@ async function prepareAudition({ root, out, cache, get = download, tar = tarPath
 
   fs.mkdirSync(cache, { recursive: true });
   const got = {};
-  for (const pin of [...pins.npm, pins.model, pins.ortBuild]) got[pin.name] = await fetchPinned(pin, cache, get);
+  // the licence and notice texts of what is built into the native files (#109, QQ 7295690663), each at a pinned commit
+  for (const pin of [...pins.npm, pins.model, pins.ortBuild, ...pins.texts]) got[pin.name] = await fetchPinned(pin, cache, get);
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "montclip-audition-"));
   try {
@@ -107,11 +108,12 @@ async function prepareAudition({ root, out, cache, get = download, tar = tarPath
       if (JSON.stringify(found) !== JSON.stringify(want)) fail(`${p.name}: native files ${found.join(", ") || "none"}, pinned ${want.join(", ") || "none"}`);
       for (const [n, pin] of Object.entries(p.native)) check(path.join(dir, "package", n), { name: n, ...pin });
     }
-    // ONNX Runtime: the npm package's DLLs are that build's own bytes; its third-party notices ship in full
+    // ONNX Runtime: the npm package's DLLs are that build's own bytes; its LICENSE and third-party notices ship as the
+    // archive's own files
     const ort = path.join(work, "ort");
     fs.mkdirSync(ort);
     const prefix = pins.ortBuild.notices.path.split("/")[0];
-    untar(tar, ["-xjf", got[pins.ortBuild.name], "-C", ort, pins.ortBuild.notices.path, ...Object.keys(pins.ortBuild.same).map((f) => prefix + "/" + f)]);
+    untar(tar, ["-xjf", got[pins.ortBuild.name], "-C", ort, pins.ortBuild.notices.path, pins.ortBuild.license.path, ...Object.keys(pins.ortBuild.same).map((f) => prefix + "/" + f)]);
     const win = pins.npm.find((p) => Object.keys(p.native).length);
     for (const [inBuild, inNpm] of Object.entries(pins.ortBuild.same)) {
       if (digest(path.join(ort, prefix, inBuild), "sha256") !== win.native[inNpm].sha256) fail(inNpm + " is not the pinned ONNX Runtime build's " + inBuild);
