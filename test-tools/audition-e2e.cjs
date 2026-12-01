@@ -49,7 +49,7 @@ async function cdp(wsUrl) {
   const model = path.join(data, "asr", "silero-audition-v5.1.2.onnx"), shipped = path.join(PKG, "node", "audition", "silero-audition-v5.1.2.onnx");
   const nat = path.join(data, "asr", "engine", "node_modules", "sherpa-onnx-win-x64");
   out.hashes = { packageModel: sha(shipped), installedModel: sha(model), installedNative: Object.fromEntries(fs.readdirSync(nat).filter((n) => /\.(dll|node)$/.test(n)).map((n) => [n, sha(path.join(nat, n))])),
-    license: sha(path.join(PKG, "node", "app", "licenses", "asr", "silero-audition-v5.1.2-MIT.txt")), notices: sha(path.join(PKG, "node", "audition", "onnxruntime-1.28.2-ThirdPartyNotices.txt")) };
+    license: sha(path.join(PKG, "node", "app", "licenses", "asr", "silero-audition-v5.1.2-MIT.txt")), notices: sha(path.join(PKG, "node", "audition", "licenses", "onnxruntime-1.28.2-ThirdPartyNotices.txt")) };
   out.asrStatus = (await rpc("montclip/asr-status")).result;
   await rpc("montclip/bind", { session: "audition-e2e" });
   const ticket = (await rpc("montclip/editor-ticket", { session: "audition-e2e" })).result.ticket;
