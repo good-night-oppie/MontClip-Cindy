@@ -120,13 +120,17 @@ async function prepareAudition({ root, out, cache, get = download, tar = tarPath
     }
     const notices = path.join(ort, pins.ortBuild.notices.path);
     check(notices, { name: "ThirdPartyNotices.txt", ...pins.ortBuild.notices });
+    const ortLicense = path.join(ort, pins.ortBuild.license.path);
+    check(ortLicense, { name: "ONNX Runtime LICENSE", ...pins.ortBuild.license });
 
-    fs.mkdirSync(out, { recursive: true });
+    fs.mkdirSync(path.join(out, "licenses"), { recursive: true });
     const files = [];
     const put = (from, name) => { fs.copyFileSync(from, path.join(out, name)); files.push({ name, bytes: fs.statSync(from).size, sha256: digest(from, "sha256") }); };
     for (const p of pins.npm) put(got[p.name], p.name);
     put(got[pins.model.name], pins.model.name);
     put(notices, pins.ortBuild.notices.shipAs);
+    put(ortLicense, pins.ortBuild.license.shipAs);
+    for (const t of pins.texts) put(got[t.name], t.shipAs);
     fs.copyFileSync(path.join(root, "node", "audition-pins.json"), path.join(out, "audition-pins.json"));
     fs.copyFileSync(path.join(root, "node", "audition-NOTICE.md"), path.join(out, "NOTICE.md"));
     return { files };
