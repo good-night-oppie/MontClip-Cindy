@@ -5,6 +5,7 @@
 // sentence dialog's 〔试听选段〕 and 〔试听到下一句说完〕 on one fixture; then the model missing, the model damaged and the
 // voice track unreadable each play the original range; none of them changes the project, undo history, IN/OUT or the
 // export range. The worker runs with a preload that refuses (and records) every connection that is not to this computer.
+// The browser runs with --mute-audio: nothing is heard on the speakers; the stops are read from the playhead (state.time).
 // Temp data and browser profile, removed afterwards.
 "use strict";
 const { spawn, spawnSync } = require("child_process"), fs = require("fs"), os = require("os"), path = require("path"), crypto = require("crypto");
@@ -53,7 +54,7 @@ async function cdp(wsUrl) {
   await rpc("montclip/bind", { session: "audition-e2e" });
   const ticket = (await rpc("montclip/editor-ticket", { session: "audition-e2e" })).result.ticket;
   const port = 9500 + Math.floor(Math.random() * 400);
-  const b = spawn(require(path.join(PKG, "node", "app", "server", "export-jobs.js")).findBrowser(), ["--headless=new", "--no-first-run", "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", `--user-data-dir=${prof}`, `--remote-debugging-port=${port}`, "--window-size=1300,900", s.url + "&ticket=" + ticket], { stdio: "ignore" });
+  const b = spawn(require(path.join(PKG, "node", "app", "server", "export-jobs.js")).findBrowser(), ["--headless=new", "--no-first-run", "--mute-audio", "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", `--user-data-dir=${prof}`, `--remote-debugging-port=${port}`, "--window-size=1300,900", s.url + "&ticket=" + ticket], { stdio: "ignore" });
   try {
     await sleep(6000);
     const tab = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page" && t.url.includes("host=cindy"));
