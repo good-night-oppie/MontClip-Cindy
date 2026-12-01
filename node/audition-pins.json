@@ -1,0 +1,29 @@
+{
+  "comment": "〔试听到下一句说完〕 offline on Windows x64 (MontClip-Cindy#109; PG 7295468394, QQ 7295690663, owner's approval recorded in 7296027178). build.cjs downloads these files at pack time, checks every size and hash below and stops the pack on any mismatch; the package carries them in node/audition/. The worker installs them into data/asr through asr-install.cjs (the same checks, the same markers as the speech download), only on win32-x64, only what is missing. Nothing is fetched at run time. ONNX Runtime here is csukuangfj's build of ONNX Runtime 1.28.2 (unsigned, not issued by Microsoft): the hashes show these are the same bytes as that build, not that they are safe.",
+  "platform": "win32-x64",
+  "npm": [
+    { "name": "sherpa-onnx-node-2.0.1.tgz", "url": "https://registry.npmjs.org/sherpa-onnx-node/-/sherpa-onnx-node-2.0.1.tgz",
+      "bytes": 12709, "sha256": "06ef8dfb9ea0f3cc77c1866620cbe05bf11b7dd70a973a454b77ce4a66cbcee1",
+      "integrity": "sha512-1PSACfQgPXAD7ExwCv1QW09EXTjcNlpZKBqDY+jxSdIzlyOSq0M13SILBoUQUfeJqiTTXnqp6Ha9jjMUQ6efXg==", "native": {} },
+    { "name": "sherpa-onnx-win-x64-2.0.1.tgz", "url": "https://registry.npmjs.org/sherpa-onnx-win-x64/-/sherpa-onnx-win-x64-2.0.1.tgz",
+      "bytes": 8779375, "sha256": "217cec234c6026dbfd2b9c06523507180796fe4227c7cc9d11cfe218260a2519",
+      "integrity": "sha512-7vwdAw9PGEb0JLSpK7UFxAdp1vabBHK9Nhw2jFRBWSFgtslUPHIB0T6syJfRgiUGyCeNW9fJvcFAk2F2u7hBEw==",
+      "native": {
+        "onnxruntime.dll": { "bytes": 17799168, "sha256": "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25" },
+        "onnxruntime_providers_shared.dll": { "bytes": 104960, "sha256": "551d0e1fe4c227d8542314ba718d52f4379e0c7bfe729a37c59833a884e27b4d" },
+        "sherpa-onnx-c-api.dll": { "bytes": 4294656, "sha256": "97dab91a51a9ae279ef6e18936fef652b5ecb881d63880de883a16f1a63d15cb" },
+        "sherpa-onnx-cxx-api.dll": { "bytes": 264192, "sha256": "869d7c22ddc788f102f3d1850f738f31d31864e033640fddc8176b96bfac402b" },
+        "sherpa-onnx.node": { "bytes": 697344, "sha256": "62fdf07d99ecb56054d868a7cf21f994c1cc729814dcdefcaf32eab34f8cb1f7" }
+      } }
+  ],
+  "model": { "name": "silero-audition-v5.1.2.onnx", "into": "asr/silero-audition-v5.1.2.onnx",
+    "url": "https://raw.githubusercontent.com/snakers4/silero-vad/6478567951ae5c9979ad7b234185b5515f4be7a1/src/silero_vad/data/silero_vad.onnx",
+    "bytes": 2327524, "sha256": "2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f",
+    "licenseFile": "licenses/asr/silero-audition-v5.1.2-MIT.txt", "licenseSha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b" },
+  "ortBuild": { "name": "onnxruntime-win-x64-MT-Release-1.28.2.tar.bz2", "maker": "csukuangfj (github.com/csukuangfj/onnxruntime-libs release v1.28.2; built from csukuangfj/onnxruntime 33ca9628233dc8f002435e868d4c2e9f82766ca1)",
+    "url": "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxruntime-win-x64-MT-Release-1.28.2.tar.bz2",
+    "bytes": 6272151, "sha256": "cd7f757f7a38ce14238bc9198bee197a9430b42ec3ecadea3408dd2e832eb02e",
+    "same": { "lib/onnxruntime.dll": "onnxruntime.dll", "lib/onnxruntime_providers_shared.dll": "onnxruntime_providers_shared.dll" },
+    "notices": { "path": "onnxruntime-win-x64-MT-Release-1.28.2/ThirdPartyNotices.txt", "bytes": 331175,
+      "sha256": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866", "shipAs": "onnxruntime-1.28.2-ThirdPartyNotices.txt" } }
+}

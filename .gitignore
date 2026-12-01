@@ -4,3 +4,4 @@ dist/
 *.bundle
 *.log
 node_modules/
+.cache/
