@@ -4,7 +4,8 @@
 // data/asr through asr-install.cjs, only what is missing.
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), os = require("node:os"), crypto = require("node:crypto");
-const { prepareAudition, fetchPinned } = require("../tools/audition-build.cjs");
+const { prepareAudition, fetchPinned, saveResponse } = require("../tools/audition-build.cjs");
+const { Readable } = require("node:stream");
 const { auditionRuntime, installAudition } = require("../node/audition.cjs");
 const ROOT = path.resolve(__dirname, "..");
 const BUNDLE = path.join(ROOT, "dist", "montclip", "node", "audition");
@@ -47,6 +48,37 @@ test("a failed download is tried again; a wrong download is not", async () => {
     await assert.rejects(fetchPinned(pin, cache, down), /HTTP 503/);
     assert.equal(calls, 3, "three attempts, then the build stops");
     assert.deepEqual(fs.readdirSync(cache), []);
+  } finally { fs.rmSync(cache, { recursive: true, force: true }); }
+});
+
+test("a body that fails half way: the partial file is closed, removed and the retry lands the right bytes", async () => {
+  const cache = tmp("audition-partial-"), bytes = crypto.randomBytes(256 * 1024);
+  const pin = { name: "x.bin", url: "https://example.invalid/x.bin", bytes: bytes.length, sha256: crypto.createHash("sha256").update(bytes).digest("hex") };
+  try {
+    let calls = 0, firstSettledClosed = null;
+    const realCreate = fs.createWriteStream;
+    const get = async (url, to) => {
+      calls++;
+      const body = new Readable({ read() {} });
+      if (calls === 1) {
+        body.push(bytes.subarray(0, 64 * 1024));
+        setTimeout(() => body.destroy(new Error("socket hang up")), 30);
+        // the write stream saveResponse opens: it must already be closed when the failed attempt settles (a still-open
+        // file cannot be deleted or recreated on some Windows file systems, and could still be written to)
+        let out = null;
+        fs.createWriteStream = (...a) => (out = realCreate(...a));
+        try { await saveResponse(body, to); }
+        finally { fs.createWriteStream = realCreate; firstSettledClosed = !!(out && out.closed); }
+      } else {
+        body.push(bytes); body.push(null);
+        await saveResponse(body, to);
+      }
+    };
+    const file = await fetchPinned(pin, cache, get);
+    assert.equal(firstSettledClosed, true, "the partial file was closed when the failed attempt settled");
+    assert.equal(calls, 2);
+    assert.equal(crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"), pin.sha256);
+    assert.deepEqual(fs.readdirSync(cache), ["x.bin"], "no .part left");
   } finally { fs.rmSync(cache, { recursive: true, force: true }); }
 });
 
