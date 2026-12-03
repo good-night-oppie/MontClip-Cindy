@@ -908,7 +908,7 @@ const HANDLERS = {
     // MontClip#383 (PG, 2026-12-03): the engine's export is also called montclip_export now, reached through call_tool, and
     // only that one cuts a part of the timeline or a quick sample. Called directly with start / end / preview this tool
     // used to ignore them and export the whole edit after a folder dialog: it refuses before anything happens instead.
-    if (['start', 'end', 'preview'].some((k) => args[k] != null)) {
+    if (['start', 'end', 'preview'].some((k) => Object.prototype.hasOwnProperty.call(args, k))) {
       throw Object.assign(new Error('The plugin\'s own montclip_export (called directly) exports the whole timeline or IN–OUT into a folder the user picks; ' +
         'it does not take start / end / preview. Nothing was started and no dialog was shown. For a part of the timeline or a quick sample, ' +
         'use the engine\'s export instead: call_tool({name:"montclip_export", args:{start, end, preview:true}}) — it writes into the MontClip data folder ' +

@@ -196,7 +196,7 @@ test("an in-memory export follower cannot be queried from another task", async t
 // own export used to ignore them: a folder dialog, then the whole edit. It refuses before anything happens and names
 // the other path.
 test("the plugin's own montclip_export refuses start / end / preview and names call_tool: no dialog, no export", async () => {
-  for (const args of [{ start: 60, end: 70, preview: true }, { preview: true }, { start: 0, end: 5 }, { end: 5, folder: "default" }, { start: 0 }]) {
+  for (const args of [{ start: 60, end: 70, preview: true }, { preview: true }, { start: 0, end: 5 }, { end: 5, folder: "default" }, { start: 0 }, { start: null }, { end: null }, { preview: null }]) {
     const h = host();
     const r = await h.call("montclip_export", args);
     assert.equal(r.ok, false, JSON.stringify(r));
