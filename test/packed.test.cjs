@@ -94,7 +94,11 @@ test("built worker starts, serves editor assets and isolates task projects", { t
   const st = await fetch(start.origin + "/api/asr/status", { headers });
   assert.equal(st.status, 200);
   const sj = await st.json();
-  assert.equal(sj.engine.ready, false); assert.equal(sj.asr.ready, false);
+  // #109: on Windows x64 the package puts sherpa-onnx in data/asr for 〔试听到下一句说完〕, so the engine program is there;
+  // transcription still needs the speech download's VAD and model, and the status card still says it is not installed
+  assert.equal(sj.engine.ready, `${process.platform}-${process.arch}` === "win32-x64"); assert.equal(sj.vad.ready, false); assert.equal(sj.asr.ready, false);
+  const card = await rpc("montclip/asr-status");
+  assert.equal(card.engine, false); assert.equal(card.model, false);
   assert.equal(sj.model, "paraformer-zh-2023-09-14-int8", "the manifest is in the package");
   const tr = await fetch(start.origin + "/api/asr/transcribe", { method: "POST", headers, body: JSON.stringify({ src: "/media/none.wav" }) });
   assert.equal(tr.status, 404);

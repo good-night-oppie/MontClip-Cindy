@@ -32,7 +32,7 @@ fs.writeFileSync(path.join(DIST, 'main.js'), gated.main);
 fs.writeFileSync(path.join(DIST, 'ghost.json'), JSON.stringify(gated.manifest, null, 2) + '\n');
 for (const d of ["assets", "embed"]) fs.cpSync(path.join(__dirname, d), path.join(DIST, d), { recursive: true });
 fs.mkdirSync(path.join(DIST, "node"), { recursive: true });
-for (const f of ["worker.cjs", "lib.cjs", "asr-install.cjs", "asr-runtime.json"]) fs.copyFileSync(path.join(__dirname, "node", f), path.join(DIST, "node", f));
+for (const f of ["worker.cjs", "lib.cjs", "asr-install.cjs", "asr-runtime.json", "audition.cjs"]) fs.copyFileSync(path.join(__dirname, "node", f), path.join(DIST, "node", f));
 // The plugin's own commit too, so an installed package says exactly which MontClip-Cindy build it is (Deja, 2026-11-07:
 // Europa's 0.5.1-preview.4 was an uncommitted author copy and its SOURCE.json named only the engine). `dirty` is true when
 // tracked plugin files (outside engine/ and dist/) differ from that commit.
@@ -94,3 +94,11 @@ for (const f of ["upstream/LICENSE", "upstream/NOTICE", "cindy-43001ea/LICENSE",
 walk("agent-ui/licenses");
 for (const d of ["media", "exports"]) fs.mkdirSync(path.join(OUT, d), { recursive: true });
 console.log(`dist/montclip/node/app: ${files} files, ${(bytes / 1e6).toFixed(1)} MB from ${ROOT}`);
+
+// 〔试听到下一句说完〕 offline on Windows x64 (#109): the pinned speech engine packages, the Silero v5.1.2 model and
+// ONNX Runtime's third-party notices, each checked against node/audition-pins.json; a mismatch stops the build.
+// Downloads stay in .cache/audition (or MONTCLIP_AUDITION_CACHE) and are checked again on every build.
+require("./tools/audition-build.cjs").prepareAudition({ root: __dirname, out: path.join(DIST, "node", "audition"),
+  cache: path.resolve(process.env.MONTCLIP_AUDITION_CACHE || path.join(__dirname, ".cache", "audition")) })
+  .then(({ files: shipped }) => console.log("dist/montclip/node/audition: " + shipped.map((f) => f.name + " " + f.sha256.slice(0, 12)).join(", ")))
+  .catch((e) => { console.error(e.message); process.exitCode = 1; });

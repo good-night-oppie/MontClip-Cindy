@@ -18,6 +18,7 @@ const { fillWindowsEnv, newToken, createBinder, createEditorTrace, flatten, ffmp
   exportFiles, deliverFiles, openFolder, rememberFolder, folderOfJob, aboutMbFrom, asrModelMb, fileHostFrom, externalFfmpegSettings,
   h264Export, ffmpegVersionFrom, maskHome } = require("./lib.cjs");
 const { planAsr, installAsr, placesOk, cleanupStaging } = require("./asr-install.cjs");
+const { installAudition } = require("./audition.cjs");
 const asrRuntime = () => JSON.parse(fs.readFileSync(path.join(__dirname, "asr-runtime.json"), "utf8"));
 
 const APP = path.resolve(process.env.MONTCLIP_CINDY_APP || path.join(__dirname, "app"));
@@ -149,6 +150,12 @@ function api(method, urlPath, body, opts) {
 
 async function boot() {
   fs.mkdirSync(DATA, { recursive: true });
+  // #109: 〔试听到下一句说完〕 offline on Windows x64 — the package's checked copies into data/asr, only what is missing.
+  // A failure is noted and the editor starts anyway; the dialog then plays the original range.
+  try {
+    const out = installAudition({ dir: path.join(__dirname, "audition"), data: DATA, platform: PLATFORM, asrRuntime: asrRuntime() });
+    if (out.installed && out.installed.length) note({ event: "audition-files", installed: out.installed });
+  } catch (e) { note({ event: "audition-files-failed", code: e.code || "ERROR" }); }
   const envFilled = fillWindowsEnv(process.env);
   const port = await freePort(PREFERRED_PORT);
   const token = newToken();
