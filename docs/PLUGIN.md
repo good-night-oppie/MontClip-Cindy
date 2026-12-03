@@ -48,21 +48,27 @@ The second shell around the one MontClip engine (the repository root). The first
   `montclip_install_ffmpeg`, when the user agreed — downloads it with `cindy.downloads` (given the SHA-256
   and the exact size; progress shows in the banner), and the worker measures both again (size first) and installs it with `desktop/fetch-ffmpeg.cjs`'s
   staged install and LGPL check (no `--enable-gpl` / `--enable-nonfree`, `-L` says LGPL). The engine then restarts
-  to use it; the editor tab follows and keeps its undo history. `montclip_status` reports `downloaded`, `changed`
+  to use it; the editor tab follows and keeps its undo history. The plugin's own `montclip_status` (called directly) reports `downloaded`, `changed`
   (the files differ from what was installed) or `missing`. Windows x64 is offered; Linux x64 is offered once the
   pinned engine has the Linux byte count (MontClip #150). The Linux build has no H.264 encoder that runs without a
   GPU, so H.264 export there needs more.
 
-- **Export.** `montclip_export {preset?, range?, folder?}` asks for a folder in the system dialog (`cindy.pick`, the
+- **Export.** The plugin's own `montclip_export {preset?, range?, folder?}` (called directly) asks for a folder in the system dialog (`cindy.pick`, the
   user's own choice; `folder:"default"` skips it), starts the engine's export (the open editor tab, else headless),
   shows the progress on its chat card (`card`, HTML only) and copies the files into that folder — to a private `.part`
   first, then published with a no-replace hard link, retrying names (`clip (2).mp4`).
   After 14 minutes the card offers Retry to check the same job and finish delivery to the original folder;
   it does not start another render. Tool results contain file names only. The engine's own copy stays in `exports/`.
 
+- **Two names, two layers (MontClip #383).** `montclip_status` and `montclip_export` each exist twice: the plugin's own
+  tools, called directly (the status card; an export into a folder the user picks), and the engine's operations of the
+  same names, called through `call_tool({name, args})` (a text summary of the project; an export written straight into
+  the data folder, which also takes `start` / `end` / `preview` for a part of the timeline or a quick sample). Called
+  directly with `start`, `end` or `preview`, the plugin's own export refuses (`EXPORT_PART_VIA_CALL_TOOL`) before any dialog and
+  names the other path. Tool descriptions and the skill say which one is meant every time.
 - **Ways in.** In a task: the chat calls `montclip_open_task_view` (the task the chat is in — Cindy hands every
   tool call its task through `sessionContext`), or the user clicks 「在这个任务里打开剪辑器」 on the status card
-  `montclip_status` draws. Every tool call first binds the chat's own task's project. The main view (`mainView`,
+  the plugin's own `montclip_status` (called directly) draws. Every tool call first binds the chat's own task's project. The main view (`mainView`,
   a page of its own) is only an overview across tasks — projects with their task, exported files — whose 「在任务中打开」
   opens that task's editor tab and goes to the task (`cindy.taskView({sessionId, focus:true})`, which Cindy allows
   right after a real click). It also asks the user to pin MontClip to the left navigation (「更多」→「自定义」): from
@@ -81,7 +87,7 @@ Cindy itself (installs go through Deja first).
 - [ ] The side panel follows the playing line, and Cindy's light / dark theme, in Cindy's right sidebar.
 - [ ] The light theme inside Cindy: no text under 3:1 (headless: `test/cindy-embed-contrast.test.js`).
 - [ ] The ffmpeg banner: download with progress, installed, export works (spike: 14 s, sha256 matched).
-- [ ] `montclip_export`: the system folder dialog, progress on the chat card, the file in the folder.
+- [ ] The plugin's own `montclip_export` (called directly): the system folder dialog, progress on the chat card, the file in the folder.
 - [ ] The status card's 「在这个任务里打开剪辑器」 and the main view's 「在任务中打开」 (`focus:true` after a real click).
 - [ ] The Windows app already open: the editor tab says 「MontClip 桌面版正在用这些项目…」 with 重试.
 

@@ -14,8 +14,8 @@ const RULES = {
   project: 'Times are seconds on the timeline. To cut a range out of the edit (e.g. "删掉 1:00–1:30"), call montclip_patch_project with {ops:[{op:"extract", from:60, to:90}]} — extract closes the gap, lift leaves it. Read the timeline with montclip_get_project {compact:true} first and pass its revision as baseRevision. Every edit becomes one step of the open editor\'s undo stack: montclip_undo / montclip_redo take it back or put it back. Import a large local recording with montclip_import_media {path, link:true} (no second copy on disk).',
   versions: 'montclip_versions {action:"list"} lists checkpoints; {action:"save", name} makes one before a big edit; {action:"restore", version} goes back to one — what was there is saved as a version first. Restore only when the user asked.',
   audio: 'These change clip gain / keyframes / cuts in the open project; each is one undo step in the editor.',
-  speech: 'Transcription runs on this computer (the speech engine and the Paraformer zh model, after a VAD); the open editor tab or a headless one only relays it. Clips of a long recording are listened to in their windows only; mediaIds (or find over a whole replay) listens to all of it, minutes for hours. montclip_status says whether the engine and the model are installed here; when they are not, montclip_transcribe says so (ASR_ENGINE_MISSING / ASR_MODEL_MISSING) — tell the user plainly, never fetch them yourself. Captions are text clips timed to the words.',
-  export: 'montclip_export renders in the open editor tab and writes the file into the MontClip data folder (exports/). It needs the pinned ffmpeg: montclip_status says whether it is installed. It answers at once with a job; check it with montclip_export {job} until it is done (the file is finished only then), stop it with {cancel}. To save into a folder the user picks, use montclip_export instead (same job / cancel).',
+  speech: 'Transcription runs on this computer (the speech engine and the Paraformer zh model, after a VAD); the open editor tab or a headless one only relays it. Clips of a long recording are listened to in their windows only; mediaIds (or find over a whole replay) listens to all of it, minutes for hours. The plugin\'s own montclip_status (called directly) says whether the engine and the model are installed here; when they are not, montclip_transcribe says so (ASR_ENGINE_MISSING / ASR_MODEL_MISSING) — tell the user plainly, never fetch them yourself. Captions are text clips timed to the words.',
+  export: 'call_tool({name:"montclip_export"}) is the engine\'s export: it renders in the open editor tab and writes the file into the MontClip data folder (exports/; a preview:true sample into previews/) without a dialog, and takes start / end / preview for a part of the timeline. It needs the pinned ffmpeg: the plugin\'s own montclip_status (called directly) says whether it is installed. It answers at once with a job; check it with call_tool({name:"montclip_export", args:{job}}) until it is done (the file is finished only then), stop it with {cancel}. To save the whole edit into a folder the user picks, call the plugin\'s own montclip_export directly instead (same job / cancel); that one refuses start / end / preview.',
 };
 const categoryOf = (name) => Object.keys(CATEGORIES).find((c) => CATEGORIES[c].includes(name)) || 'other';
 
@@ -261,7 +261,7 @@ function installAsr() {
     const asked = await cindy.confirm(asrConsent(spec, 'zh'));
     if (!asked || !asked.ok) return asrFailed('NOT_ASKED', 'Could not ask the user (' + ((asked && asked.errorCode) || 'no answer') + '); nothing was downloaded.');
     if (!asked.confirmed) return { declined: true, note: 'The user chose 〔' + ASR_TEXT.zh.no + '〕: nothing was downloaded. Do not ask again unless she asks for it. ' +
-      'She can open the download again herself: the button 〔' + ASR_TEXT.zh.button + '〕 on the 「听写」 line of the status card (montclip_status shows it), or by asking you to run montclip_install_asr.' };
+      'She can open the download again herself: the button 〔' + ASR_TEXT.zh.button + '〕 on the 「听写」 line of the status card (the plugin\'s own montclip_status, called directly, shows it), or by asking you to run montclip_install_asr.' };
     channel.postMessage({ type: 'asr-progress', phase: 'queued' });
     const tokens = {};
     for (let k = 0; k < spec.missing.length; k++) {
@@ -765,8 +765,8 @@ function exportView(f) {
   // this task's editor tab; whether it stops if she switches away is not verified (#53)
   return Object.assign(o, { hint: 'The export has started and its card shows the progress. In Cindy it is drawn in this task\'s ' +
     'MontClip editor tab: keep that tab in this task until the card says it is done, and do not tell the streamer she can ' +
-    'leave it or that it will finish anyway. If she asks, say exactly: "导出要在这个任务的 MontClip 剪辑器页签里做完，请先别关掉它；切走的话我没法保证不会中断。" Check it with montclip_export {job:"' + f.id +
-    '"} (it answers at once); it is done when status is "done". Stop it with montclip_export {cancel:"' + f.id + '"}.' });
+    'leave it or that it will finish anyway. If she asks, say exactly: "导出要在这个任务的 MontClip 剪辑器页签里做完，请先别关掉它；切走的话我没法保证不会中断。" Check it with the plugin\'s own montclip_export {job:"' + f.id +
+    '"}, called directly (it answers at once); it is done when status is "done". Stop it with the plugin\'s own montclip_export {cancel:"' + f.id + '"}.' });
 }
 
 /* #56: what each reason means, for the agent. Facts only: what the worker saw, not a guess at the cause. */
@@ -855,7 +855,7 @@ const HANDLERS = {
       const { interruptExport, ...rest } = call; call = rest;
     }
     // the engine's export waits for the file by default, longer than Cindy lets a tool call run (330 s): here it answers
-    // with the job at once, and montclip_export {job} reports it (P2, as montclip_export does)
+    // with the job at once, and the engine's montclip_export {job} (through call_tool) reports it (P2, as the plugin's own montclip_export does)
     if (name === 'montclip_export' && call.job == null && call.cancel == null) call = Object.assign({}, call, { wait: false });
     try {
       // #81: a project switch stops an export drawn in the editor. Ask before switching; only her confirmation goes on.
@@ -904,6 +904,15 @@ const HANDLERS = {
         hint: 'The file is finished in the MontClip data folder\'s exports/. MontClip was reloaded while it was exporting, so whether it was also saved into the folder the user picked is not known: ask the user to look in that folder; if it is not there, it is in exports/, or export again.' });
       if (job.status === 'failed') { logProblem(job.code || 'EXPORT_FAILED', job.error); Object.assign(o, plainFailure({ phase: 'failed', stage: 'job', code: job.code, progress: job.progress, reason: job.error })); }
       return o;
+    }
+    // MontClip#383 (PG, 2026-12-03): the engine's export is also called montclip_export now, reached through call_tool, and
+    // only that one cuts a part of the timeline or a quick sample. Called directly with start / end / preview this tool
+    // used to ignore them and export the whole edit after a folder dialog: it refuses before anything happens instead.
+    if (['start', 'end', 'preview'].some((k) => args[k] != null)) {
+      throw Object.assign(new Error('The plugin\'s own montclip_export (called directly) exports the whole timeline or IN–OUT into a folder the user picks; ' +
+        'it does not take start / end / preview. Nothing was started and no dialog was shown. For a part of the timeline or a quick sample, ' +
+        'use the engine\'s export instead: call_tool({name:"montclip_export", args:{start, end, preview:true}}) — it writes into the MontClip data folder ' +
+        '(exports/, a preview:true sample into previews/) without a dialog.'), { code: 'EXPORT_PART_VIA_CALL_TOOL' });
     }
     const callId = msg.callId, session = taskOf(msg);
     const running = [...exportFollows.values()].find((f) => f.session === session && !ENDED.includes(f.phase));
