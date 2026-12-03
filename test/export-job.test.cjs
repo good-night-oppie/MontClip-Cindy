@@ -22,7 +22,7 @@ function host() {
         const ok = (result) => ({ ok: true, result });
         switch (r.method) {
           case "montclip/bind": return ok({ project: "p_1", name: "demo" });
-          case "montclip/tools": return ok({ tools: [{ name: "fablecut_export", inputSchema: {} }, { name: "fablecut_status", inputSchema: {} }] });
+          case "montclip/tools": return ok({ tools: [{ name: "montclip_export", inputSchema: {} }, { name: "montclip_status", inputSchema: {} }] });
           case "montclip/call": return ok({ content: [{ type: "text", text: "called" }] });
           case "montclip/export-start": return ok({ id: job.id, status: "pending", progress: 0, via: "headless" });
           case "montclip/export-job": return ok({ ...job });
@@ -141,11 +141,11 @@ test("{cancel} stops the export in the engine", { timeout: 10000 }, async (t) =>
   await h.until(() => h.cards.some((c) => c.state === "done" && /没有导出/.test(c.html)), "the cancelled card");
 });
 
-test("call_tool fablecut_export answers at once (wait:false); a {job} check passes through as asked", { timeout: 10000 }, async (t) => {
+test("call_tool montclip_export answers at once (wait:false); a {job} check passes through as asked", { timeout: 10000 }, async (t) => {
   const h = host();
   t.after(() => { if (h.job.status === "running" || h.job.status === "pending") h.job.status = "cancelled"; });
-  await h.call("call_tool", { name: "fablecut_export", args: { preset: "youtube" } });
-  await h.call("call_tool", { name: "fablecut_export", args: { job: "x_9" } });
+  await h.call("call_tool", { name: "montclip_export", args: { preset: "youtube" } });
+  await h.call("call_tool", { name: "montclip_export", args: { job: "x_9" } });
   const sent = methods(h, "montclip/call").map((c) => JSON.stringify(c.params.arguments));
   assert.deepEqual(sent, [JSON.stringify({ preset: "youtube", wait: false }), JSON.stringify({ job: "x_9" })]);
 });

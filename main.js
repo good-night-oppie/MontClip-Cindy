@@ -2,20 +2,20 @@
    Tools from the chat go to the Node worker, which runs the MontClip engine; the task view asks, over
    BroadcastChannel, where the engine's editor page is (with its session token) and which project is its task's. */
 
-/* The fablecut_* tools grouped for list_tools(category); anything not listed falls in "other". */
+/* The montclip_* tools grouped for list_tools(category); anything not listed falls in "other". */
 const CATEGORIES = {
-  project: ['fablecut_status', 'fablecut_docs', 'fablecut_get_project', 'fablecut_patch_project', 'fablecut_set_project', 'fablecut_import_media', 'fablecut_projects', 'fablecut_frame', 'fablecut_scopes'],
-  versions: ['fablecut_versions'],
-  audio: ['fablecut_normalize_audio', 'fablecut_auto_duck', 'fablecut_silence', 'fablecut_denoise', 'fablecut_beats', 'fablecut_songs'],
-  speech: ['fablecut_transcribe', 'fablecut_captions'],
-  export: ['fablecut_export', 'fablecut_encode_profiles', 'fablecut_proxy'],
+  project: ['montclip_status', 'montclip_docs', 'montclip_get_project', 'montclip_patch_project', 'montclip_set_project', 'montclip_import_media', 'montclip_projects', 'montclip_frame', 'montclip_scopes'],
+  versions: ['montclip_versions'],
+  audio: ['montclip_normalize_audio', 'montclip_auto_duck', 'montclip_silence', 'montclip_denoise', 'montclip_beats', 'montclip_songs'],
+  speech: ['montclip_transcribe', 'montclip_captions'],
+  export: ['montclip_export', 'montclip_encode_profiles', 'montclip_proxy'],
 };
 const RULES = {
-  project: 'Times are seconds on the timeline. To cut a range out of the edit (e.g. "删掉 1:00–1:30"), call fablecut_patch_project with {ops:[{op:"extract", from:60, to:90}]} — extract closes the gap, lift leaves it. Read the timeline with fablecut_get_project {compact:true} first and pass its revision as baseRevision. Every edit becomes one step of the open editor\'s undo stack: montclip_undo / montclip_redo take it back or put it back. Import a large local recording with fablecut_import_media {path, link:true} (no second copy on disk).',
-  versions: 'fablecut_versions {action:"list"} lists checkpoints; {action:"save", name} makes one before a big edit; {action:"restore", version} goes back to one — what was there is saved as a version first. Restore only when the user asked.',
+  project: 'Times are seconds on the timeline. To cut a range out of the edit (e.g. "删掉 1:00–1:30"), call montclip_patch_project with {ops:[{op:"extract", from:60, to:90}]} — extract closes the gap, lift leaves it. Read the timeline with montclip_get_project {compact:true} first and pass its revision as baseRevision. Every edit becomes one step of the open editor\'s undo stack: montclip_undo / montclip_redo take it back or put it back. Import a large local recording with montclip_import_media {path, link:true} (no second copy on disk).',
+  versions: 'montclip_versions {action:"list"} lists checkpoints; {action:"save", name} makes one before a big edit; {action:"restore", version} goes back to one — what was there is saved as a version first. Restore only when the user asked.',
   audio: 'These change clip gain / keyframes / cuts in the open project; each is one undo step in the editor.',
-  speech: 'Transcription runs on this computer (the speech engine and the Paraformer zh model, after a VAD); the open editor tab or a headless one only relays it. Clips of a long recording are listened to in their windows only; mediaIds (or find over a whole replay) listens to all of it, minutes for hours. montclip_status says whether the engine and the model are installed here; when they are not, fablecut_transcribe says so (ASR_ENGINE_MISSING / ASR_MODEL_MISSING) — tell the user plainly, never fetch them yourself. Captions are text clips timed to the words.',
-  export: 'fablecut_export renders in the open editor tab and writes the file into the MontClip data folder (exports/). It needs the pinned ffmpeg: montclip_status says whether it is installed. It answers at once with a job; check it with fablecut_export {job} until it is done (the file is finished only then), stop it with {cancel}. To save into a folder the user picks, use montclip_export instead (same job / cancel).',
+  speech: 'Transcription runs on this computer (the speech engine and the Paraformer zh model, after a VAD); the open editor tab or a headless one only relays it. Clips of a long recording are listened to in their windows only; mediaIds (or find over a whole replay) listens to all of it, minutes for hours. montclip_status says whether the engine and the model are installed here; when they are not, montclip_transcribe says so (ASR_ENGINE_MISSING / ASR_MODEL_MISSING) — tell the user plainly, never fetch them yourself. Captions are text clips timed to the words.',
+  export: 'montclip_export renders in the open editor tab and writes the file into the MontClip data folder (exports/). It needs the pinned ffmpeg: montclip_status says whether it is installed. It answers at once with a job; check it with montclip_export {job} until it is done (the file is finished only then), stop it with {cancel}. To save into a folder the user picks, use montclip_export instead (same job / cancel).',
 };
 const categoryOf = (name) => Object.keys(CATEGORIES).find((c) => CATEGORIES[c].includes(name)) || 'other';
 
@@ -783,7 +783,7 @@ const EDITOR_WHY = {
 const EDITOR_CLOSED = {
   zh: '剪辑器现在没打开，撤销、预览、定位这些暂时用不了。请在电脑上的 Cindy 窗口里点开这个任务，剪辑器就会连上。剪的时候先别切到别的任务，切走它会断开。',
   en: "The editor is not open right now, so undo, preview and locate can't run yet. Ask the streamer to open this task in the Cindy window on her computer; the editor connects once it is showing. While editing, she should stay on this task, because switching to another task disconnects it.",
-  tools: 'montclip_open_task_view asks Cindy to open the editor in this task. Without the editor, go back to an earlier version with fablecut_versions.',
+  tools: 'montclip_open_task_view asks Cindy to open the editor in this task. Without the editor, go back to an earlier version with montclip_versions.',
 };
 /** An editor command's answer, with the sentence added when the reason is that no editor is open. */
 function withEditorHint(r) {
@@ -795,7 +795,7 @@ function withEditorHint(r) {
 const EXPORT_RUNNING = {
   zh: '现在正在导出视频，这时候换项目会把导出中断。要等导出完成再换，还是现在中断导出、马上换？',
   en: "A video export is running on this computer, so the project was NOT switched. Do not tell the streamer the export will keep running after a switch. Ask her whether to wait for the export to finish, or to stop it and switch now. Only if she says to stop it, call again with the confirmation option named in this tool's description.",
-  tools: 'fablecut_projects {action, id, interruptExport: true} switches after she said to interrupt the export. That option is the plugin\'s; never pass it unless she said to stop the export.',
+  tools: 'montclip_projects {action, id, interruptExport: true} switches after she said to interrupt the export. That option is the plugin\'s; never pass it unless she said to stop the export.',
   tool: 'While a video export is running this refuses to switch projects and answers EXPORT_RUNNING (do not claim the export carries on). Only after the streamer says to interrupt it, call again with interruptExport:true in args.',
   // JJ's revision on #82 (06:06Z): at the moment of this receipt the old page's export may still be running, so this
   // says only what is certain. It replaces the sentence in 6815344277.
@@ -823,7 +823,7 @@ const HANDLERS = {
     const card = { ffmpeg: s.ffmpeg, project: bound && bound.name, asr, mp4 };
     cindy.send({ type: 'card-update', callId: msg.callId, v: 2, html: statusCard(card, open), height: statusCardHeight(card, open) });
     return { engine: publicStart(s), mp4Export: mp4Export(mp4), transcription: asr ? { engine: asr.engine, model: asr.model, punctuation: asr.punct,
-      note: asr.engine && asr.model ? 'fablecut_transcribe works here.' : 'Not installed here: fablecut_transcribe will say so. MontClip never fetches the engine or the model by itself; do not try to.' } : null,
+      note: asr.engine && asr.model ? 'montclip_transcribe works here.' : 'Not installed here: montclip_transcribe will say so. MontClip never fetches the engine or the model by itself; do not try to.' } : null,
       editorTab: editor && editor.status === 200 ? editor
       : { open: false, ...(why ? { why: { ...why, meaning: EDITOR_WHY[why.code] || null } } : {}),
         note: EDITOR_CLOSED.en, sayToStreamer: EDITOR_CLOSED.zh, tools: EDITOR_CLOSED.tools } };
@@ -836,7 +836,7 @@ const HANDLERS = {
       return { categories: Object.entries(counts).map(([category, count]) => ({ category, count })), hint: 'list_tools({category}) returns each operation with its parameters and the category RULES.' };
     }
     const list = tools.filter((t) => categoryOf(t.name) === args.category);
-    for (const t of list) if (t.name === 'fablecut_projects') t.note = EXPORT_RUNNING.tool;
+    for (const t of list) if (t.name === 'montclip_projects') t.note = EXPORT_RUNNING.tool;
     if (!list.length) return { error: 'unknown category', categories: Object.keys(CATEGORIES).concat('other') };
     return { category: args.category, rules: RULES[args.category] || '', tools: list };
   },
@@ -850,23 +850,23 @@ const HANDLERS = {
     // #81: interruptExport is the plugin's own confirmation; it never reaches the engine.
     let interrupted = false;
 
-    if (name === 'fablecut_projects' && call.interruptExport !== undefined) {
+    if (name === 'montclip_projects' && call.interruptExport !== undefined) {
       if (call.interruptExport === true) interrupted = true;
       const { interruptExport, ...rest } = call; call = rest;
     }
     // the engine's export waits for the file by default, longer than Cindy lets a tool call run (330 s): here it answers
-    // with the job at once, and fablecut_export {job} reports it (P2, as montclip_export does)
-    if (name === 'fablecut_export' && call.job == null && call.cancel == null) call = Object.assign({}, call, { wait: false });
+    // with the job at once, and montclip_export {job} reports it (P2, as montclip_export does)
+    if (name === 'montclip_export' && call.job == null && call.cancel == null) call = Object.assign({}, call, { wait: false });
     try {
       // #81: a project switch stops an export drawn in the editor. Ask before switching; only her confirmation goes on.
-      if (name === 'fablecut_projects' && switchesProject(call) && !interrupted) {
+      if (name === 'montclip_projects' && switchesProject(call) && !interrupted) {
         let active = null;
         try { active = await node('montclip/export-active', { session: taskOf(msg) }); } catch (e) { active = null; }
         if (active && active.known === true && active.active > 0)
           return { code: 'EXPORT_RUNNING', note: EXPORT_RUNNING.en, sayToStreamer: EXPORT_RUNNING.zh, tools: EXPORT_RUNNING.tools };
       }
       const result = await node('montclip/call', { session: taskOf(msg), name, arguments: call }, { timeoutMs: 60000, maxTotalMs: 900000 });
-      if (name === 'fablecut_projects' && result.projectSwitched && taskOf(msg)) {
+      if (name === 'montclip_projects' && result.projectSwitched && taskOf(msg)) {
         channel.postMessage({ type: 'task-project-switched', session: taskOf(msg), project: result.projectSwitched, confirmed: interrupted });
       }
       const { projectSwitched, ...answer } = result;

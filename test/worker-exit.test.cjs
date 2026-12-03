@@ -14,7 +14,7 @@ function fakeEngine(dir) {
     const http = require("node:http"), fs = require("node:fs"), path = require("node:path");
     http.createServer((req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end("{}"); })
       .listen(+process.env.PORT, "127.0.0.1");
-    process.on("SIGTERM", () => { fs.writeFileSync(path.join(process.env.FABLECUT_DATA_DIR, "shutdown-ran"), "1"); process.exit(0); });
+    process.on("SIGTERM", () => { fs.writeFileSync(path.join(process.env.MONTCLIP_DATA_DIR, "shutdown-ran"), "1"); process.exit(0); });
   `);
   fs.writeFileSync(path.join(dir, "server", "mcp-server.js"), "module.exports = { TOOLS: [], callTool: async () => ({}) };");
   fs.writeFileSync(path.join(dir, "server", "export-jobs.js"), "module.exports = { findBrowser: () => null };");

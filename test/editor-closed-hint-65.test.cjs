@@ -41,7 +41,7 @@ test("status, editor not open: the note is JJ's English sentence, word for word,
   assert.equal(r.editorTab.sayToStreamer, ZH);
   assert.equal(r.editorTab.why.code, "TICKET_ISSUED_NOT_BOUND", "the diagnostic reason of #56 is still reported");
   assert.match(r.editorTab.tools, /montclip_open_task_view/, "the assistant still learns which tool opens the editor");
-  assert.match(r.editorTab.tools, /fablecut_versions/, "and how to go back without it");
+  assert.match(r.editorTab.tools, /montclip_versions/, "and how to go back without it");
 });
 
 for (const [tool, args] of [["montclip_undo", {}], ["montclip_redo", {}], ["montclip_seek", { t: 3 }]]) {

@@ -13,7 +13,7 @@ test('a slow tool releases the bind queue before its bounded wait', async () => 
     }, 'montclip/bind': async () => { binds++; return { project: 'p_b' }; } },
   };
   vm.createContext(context); vm.runInContext(code + '\nthis.dispatch = dispatch;', context);
-  const slow = context.dispatch('montclip/call', { session: 'a', name: 'fablecut_transcribe', arguments: { wait_ms: 1000 } });
+  const slow = context.dispatch('montclip/call', { session: 'a', name: 'montclip_transcribe', arguments: { wait_ms: 1000 } });
   const bound = context.dispatch('montclip/bind', { session: 'b' });
   let timer;
   try {
@@ -29,7 +29,7 @@ test('candidate worker plus explicitly selected upstream engine: caption replay 
   const os = require('node:os'), { spawn } = require('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'montclip-task-test-'));
   const child = spawn(process.execPath, [path.join(__dirname, '../node/worker.cjs')], {
-    env: { ...process.env, MONTCLIP_CINDY_APP: process.env.MONTCLIP_TEST_ENGINE, MONTCLIP_CINDY_DATA: dir, MONTCLIP_CINDY_PORT: '0', FABLECUT_NO_FS_WATCH: '1' },
+    env: { ...process.env, MONTCLIP_CINDY_APP: process.env.MONTCLIP_TEST_ENGINE, MONTCLIP_CINDY_DATA: dir, MONTCLIP_CINDY_PORT: '0', MONTCLIP_NO_FS_WATCH: '1' },
     stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   });
   child.stderr.resume();
@@ -53,7 +53,7 @@ test('candidate worker plus explicitly selected upstream engine: caption replay 
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
   });
   const before = await rpc('montclip/bind', { session: 'task-a' });
-  const args = { session: 'task-a', name: 'fablecut_captions', arguments: { import: '1\n00:00:00,000 --> 00:00:01,000\nhello', replace: false, idempotency_key: 'caption-once', wait_ms: 1000 } };
+  const args = { session: 'task-a', name: 'montclip_captions', arguments: { import: '1\n00:00:00,000 --> 00:00:01,000\nhello', replace: false, idempotency_key: 'caption-once', wait_ms: 1000 } };
   const first = await rpc('montclip/call', args), second = await rpc('montclip/call', args);
   a.equal(JSON.parse(first.text).status, 'complete'); a.deepEqual(second, first);
   const after = await rpc('montclip/bind', { session: 'task-a' });

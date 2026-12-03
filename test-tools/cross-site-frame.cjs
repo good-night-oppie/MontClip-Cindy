@@ -5,7 +5,7 @@ const { spawn } = require("child_process"), http = require("http"), fs = require
 const ROOT = process.argv[2];
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "mc-xsite-"));
 fs.writeFileSync(path.join(data, "project.json"), JSON.stringify({ name: "xsite", width: 1280, height: 720, fps: 30, revision: 1, media: [], clips: [] }));
-const w = spawn(process.execPath, [path.join(ROOT, "dist/montclip/node/worker.cjs")], { env: { ...process.env, MONTCLIP_CINDY_APP: path.join(ROOT, "dist/montclip/node/app"), MONTCLIP_CINDY_DATA: data, MONTCLIP_CINDY_PORT: "0", FABLECUT_NO_FS_WATCH: "1" }, stdio: ["pipe", "pipe", "inherit"] });
+const w = spawn(process.execPath, [path.join(ROOT, "dist/montclip/node/worker.cjs")], { env: { ...process.env, MONTCLIP_CINDY_APP: path.join(ROOT, "dist/montclip/node/app"), MONTCLIP_CINDY_DATA: data, MONTCLIP_CINDY_PORT: "0", MONTCLIP_NO_FS_WATCH: "1" }, stdio: ["pipe", "pipe", "inherit"] });
 let id = 0; const pend = new Map(); let buf = "";
 w.stdout.on("data", (c) => { buf += c; let i; while ((i = buf.indexOf("\n")) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); pend.get(m.id)?.(m); } });
 const rpc = (method, params = {}) => new Promise((r) => { const n = ++id; pend.set(n, r); w.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: n, method, params }) + "\n"); });

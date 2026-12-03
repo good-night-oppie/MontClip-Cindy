@@ -37,7 +37,7 @@ function mainHost(opts = {}) {
       calls.push({ method: r.method, params: r.params });
       const ok = result => ({ ok: true, result });
       switch (r.method) {
-        case 'montclip/tools': return ok({ tools: [{ name: 'fablecut_projects', inputSchema: { type: 'object' } }] });
+        case 'montclip/tools': return ok({ tools: [{ name: 'montclip_projects', inputSchema: { type: 'object' } }] });
         case 'montclip/export-active': {
           const take = r.params && r.params.takeProof === true;
           const a = { known, active, restartedWithExport: take ? restarted : false }; if (take) restarted = false; return ok(a);
@@ -65,18 +65,18 @@ function mainHost(opts = {}) {
 
 test('#81 A: switching projects while an export runs is refused; the tool says wait or interrupt', async () => {
   const h = mainHost({ active: 1 });
-  const r = await h.call('call_tool', { name: 'fablecut_projects', args: { action: 'open', id: 'p_2' } });
+  const r = await h.call('call_tool', { name: 'montclip_projects', args: { action: 'open', id: 'p_2' } });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.result.code, 'EXPORT_RUNNING');
   assert.equal(r.result.sayToStreamer, WORDS.ask);
   assert.equal(r.result.note, WORDS.note);
-  assert.match(String(r.result.tools), /fablecut_projects/);
+  assert.match(String(r.result.tools), /montclip_projects/);
   assert.equal(h.calls.filter(c => c.method === 'montclip/call').length, 0, 'the engine must not be asked to switch');
 });
 
 test('#81 A: only an explicit confirmation switches, and it is not forwarded to the engine', async () => {
   const h = mainHost({ active: 1 });
-  const r = await h.call('call_tool', { name: 'fablecut_projects', args: { action: 'open', id: 'p_2', interruptExport: true } });
+  const r = await h.call('call_tool', { name: 'montclip_projects', args: { action: 'open', id: 'p_2', interruptExport: true } });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.result.sayToStreamer, WORDS.switched, JSON.stringify(r));
   assert.equal(r.result.note, WORDS.switchedNote);
@@ -90,7 +90,7 @@ test('#81 A: only an explicit confirmation switches, and it is not forwarded to 
 
 test('#81 A: no export running → the switch goes through as before', async () => {
   const h = mainHost({ active: 0 });
-  const r = await h.call('call_tool', { name: 'fablecut_projects', args: { action: 'open', id: 'p_2' } });
+  const r = await h.call('call_tool', { name: 'montclip_projects', args: { action: 'open', id: 'p_2' } });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.result.code, undefined);
   assert.equal(h.calls.filter(c => c.method === 'montclip/call').length, 1);
@@ -98,7 +98,7 @@ test('#81 A: no export running → the switch goes through as before', async () 
 
 test('#81 A: when the active count cannot be read, the switch is not blocked (fail-open, no claim either way)', async () => {
   const h = mainHost({ known: false });
-  const r = await h.call('call_tool', { name: 'fablecut_projects', args: { action: 'open', id: 'p_2' } });
+  const r = await h.call('call_tool', { name: 'montclip_projects', args: { action: 'open', id: 'p_2' } });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(h.calls.filter(c => c.method === 'montclip/call').length, 1, 'fail-open: the switch is allowed');
   assert.doesNotMatch(JSON.stringify(r.result), /没有导出|no export/i);
@@ -241,7 +241,7 @@ test('#81 worker: the active-export query answers known:false before the engine 
   const dir = fs.mkdtempSync(path.join(ROOT, '.issue81-test-'));
   const child = spawn(process.execPath, [path.join(ROOT, 'node/worker.cjs')], {
     env: { ...process.env, MONTCLIP_CINDY_APP: path.join(ROOT, 'engine'), MONTCLIP_CINDY_DATA: dir,
-      MONTCLIP_CINDY_CONFIG: path.join(dir, 'config'), MONTCLIP_CINDY_PORT: '0', FABLECUT_NO_FS_WATCH: '1' },
+      MONTCLIP_CINDY_CONFIG: path.join(dir, 'config'), MONTCLIP_CINDY_PORT: '0', MONTCLIP_NO_FS_WATCH: '1' },
     stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   });
   let buffer = ''; const pending = new Map();
@@ -308,7 +308,7 @@ test('#81 C: a chat query without takeProof does not consume the restart proof',
 
 test('#81 A: duplicate without open does not switch, so it is not blocked', async () => {
   const h = mainHost({ active: 1 });
-  const r = await h.call('call_tool', { name: 'fablecut_projects', args: { action: 'duplicate', id: 'p_1' } });
+  const r = await h.call('call_tool', { name: 'montclip_projects', args: { action: 'duplicate', id: 'p_1' } });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.result.code, undefined, 'node/lib.cjs:97 switches only with open:true');
   assert.equal(h.calls.filter(c => c.method === 'montclip/call').length, 1);
@@ -316,16 +316,16 @@ test('#81 A: duplicate without open does not switch, so it is not blocked', asyn
 
 test('#81 A: new open:false is not blocked; new by default and duplicate open:true are', async () => {
   const quiet = mainHost({ active: 1 });
-  const r1 = await quiet.call('call_tool', { name: 'fablecut_projects', args: { action: 'new', name: '备份', open: false } });
+  const r1 = await quiet.call('call_tool', { name: 'montclip_projects', args: { action: 'new', name: '备份', open: false } });
   assert.equal(r1.result.code, undefined, 'open:false never switches');
   assert.equal(quiet.calls.filter(c => c.method === 'montclip/call').length, 1);
 
   const byDefault = mainHost({ active: 1 });
-  const r2 = await byDefault.call('call_tool', { name: 'fablecut_projects', args: { action: 'new', name: '新项目' } });
+  const r2 = await byDefault.call('call_tool', { name: 'montclip_projects', args: { action: 'new', name: '新项目' } });
   assert.equal(r2.result.code, 'EXPORT_RUNNING');
 
   const dupOpen = mainHost({ active: 1 });
-  const r3 = await dupOpen.call('call_tool', { name: 'fablecut_projects', args: { action: 'duplicate', id: 'p_1', open: true } });
+  const r3 = await dupOpen.call('call_tool', { name: 'montclip_projects', args: { action: 'duplicate', id: 'p_1', open: true } });
   assert.equal(r3.result.code, 'EXPORT_RUNNING');
 });
 

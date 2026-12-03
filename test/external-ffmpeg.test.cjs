@@ -135,7 +135,7 @@ async function h264With(setup) {
   const userFfmpeg = path.join(config, "my-ffmpeg", "ffmpeg");
   fakeFfmpeg(userFfmpeg, ["libx264", "libvpx-vp9"]);
   setup({ data, config, setting: JSON.stringify({ version: 1, path: userFfmpeg }) });
-  const env = { ...process.env, MONTCLIP_CINDY_DATA: data, MONTCLIP_CINDY_CONFIG: config, MONTCLIP_CINDY_PORT: "0", FABLECUT_NO_FS_WATCH: "1" };
+  const env = { ...process.env, MONTCLIP_CINDY_DATA: data, MONTCLIP_CINDY_CONFIG: config, MONTCLIP_CINDY_PORT: "0", MONTCLIP_NO_FS_WATCH: "1" };
   delete env.MONTCLIP_CINDY_APP; delete env.MONTCLIP_EXTERNAL_FFMPEG_SETTINGS;
   const worker = spawn(process.execPath, [path.join(DIST, "node", "worker.cjs")], { env, stdio: ["pipe", "pipe", "pipe"] });
   worker.stderr.resume();

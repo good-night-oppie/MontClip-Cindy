@@ -52,7 +52,7 @@ test("source: the ticket flow is wired and the session id is out of the frame ad
 
 test("packed worker: tickets are 64-hex, 60 s, fresh per ask; channel trade is one-time; unbound UI is 409", { timeout: 60000 }, async (t) => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "montclip-ticket-"));
-  const env = { ...process.env, MONTCLIP_CINDY_DATA: data, MONTCLIP_CINDY_PORT: "0", FABLECUT_NO_FS_WATCH: "1" };
+  const env = { ...process.env, MONTCLIP_CINDY_DATA: data, MONTCLIP_CINDY_PORT: "0", MONTCLIP_NO_FS_WATCH: "1" };
   delete env.MONTCLIP_CINDY_APP;
   const worker = spawn(process.execPath, [path.join(DIST, "node", "worker.cjs")], { env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   let buf = "", id = 0; const pending = new Map();

@@ -163,7 +163,7 @@ function createEditorTrace({ now = Date.now, max = 64 } = {}) {
   };
 }
 
-/* A tool's answer as the agent should see it: text blocks joined; an image block (fablecut_frame) is too big for a
+/* A tool's answer as the agent should see it: text blocks joined; an image block (montclip_frame) is too big for a
    tool result through main.js, so it is written into the data folder and named instead. */
 function flatten(out, framesDir) {
   if (typeof out === "string") return { text: out };

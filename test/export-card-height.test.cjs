@@ -49,7 +49,7 @@ test("the height comes from what the card holds, never one number for every card
 });
 
 function findBrowser() {
-  const c = [process.env.FABLECUT_CHROME, "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  const c = [process.env.MONTCLIP_CHROME, "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
     "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"];
   return c.find((p) => p && fs.existsSync(p)) || null;
 }
