@@ -40,7 +40,7 @@ test("packed views preserve hidden status despite the flex layout", () => {
 
 test("built worker starts, serves editor assets and isolates task projects", { timeout: 30000 }, async (t) => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "montclip-repo-smoke-"));
-  const env = { ...process.env, MONTCLIP_CINDY_DATA: data, MONTCLIP_CINDY_PORT: "0", FABLECUT_NO_FS_WATCH: "1" };
+  const env = { ...process.env, MONTCLIP_CINDY_DATA: data, MONTCLIP_CINDY_PORT: "0", MONTCLIP_NO_FS_WATCH: "1" };
   delete env.MONTCLIP_CINDY_APP;
   const worker = spawn(process.execPath, [path.join(DIST, "node", "worker.cjs")], { env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   let buf = "", id = 0;
@@ -82,7 +82,7 @@ test("built worker starts, serves editor assets and isolates task projects", { t
     }
   }
   const tools = await rpc("montclip/tools");
-  assert.ok(tools.tools.some(x => x.name === "fablecut_patch_project"));
+  assert.ok(tools.tools.some(x => x.name === "montclip_patch_project"));
   const a = await rpc("montclip/bind", { session: "repo-test-A" });
   const b = await rpc("montclip/bind", { session: "repo-test-B" });
   assert.notEqual(a.project, b.project);

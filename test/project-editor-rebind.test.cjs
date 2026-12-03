@@ -13,7 +13,7 @@ async function setup(t) {
   const dir = fs.mkdtempSync(path.join(ROOT, '.issue43-test-'));
   const child = spawn(process.execPath, [path.join(ROOT, 'node/worker.cjs')], {
     env: { ...process.env, MONTCLIP_CINDY_APP: path.join(ROOT, 'engine'), MONTCLIP_CINDY_DATA: dir,
-      MONTCLIP_CINDY_CONFIG: path.join(dir, 'config'), MONTCLIP_CINDY_PORT: '0', FABLECUT_NO_FS_WATCH: '1' },
+      MONTCLIP_CINDY_CONFIG: path.join(dir, 'config'), MONTCLIP_CINDY_PORT: '0', MONTCLIP_NO_FS_WATCH: '1' },
     windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
   });
   let id = 0, buffer = '', stderr = ''; const pending = new Map(), aborts = [];
@@ -145,12 +145,12 @@ async function setup(t) {
   const { EXPORT_RUNNING, switchesProject } = vm.runInNewContext(consts + ';({ EXPORT_RUNNING, switchesProject })', {});
   const handlers = vm.runInNewContext('({' + handler + '})', {
     EXPORT_RUNNING, switchesProject,
-    engineTools: async () => [{ name: 'fablecut_projects' }], taskOf: msg => msg.session_context.session_id,
+    engineTools: async () => [{ name: 'montclip_projects' }], taskOf: msg => msg.session_context.session_id,
     node: rpc, categoryOf: () => 'projects', RULES: {}, channel: { postMessage: m => {
       broadcasts.push(m); pages.forEach(p => p.notify(m));
     } },
   });
-  const call = (args, session = 'taskA') => handlers.call_tool({ name: 'fablecut_projects', args }, { session_context: { session_id: session } });
+  const call = (args, session = 'taskA') => handlers.call_tool({ name: 'montclip_projects', args }, { session_context: { session_id: session } });
   const ready = async p => { await until(() => p.loads.length && p.loads.at(-1).conn); a.deepEqual(p.errors, []); };
   return { rpc, call, page, ready, broadcasts, connections, tickets, dir, stderr: () => stderr };
 }

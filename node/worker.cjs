@@ -1,7 +1,7 @@
 /* MontClip inside Cindy — the plugin's Node worker (JSON-RPC over stdio, one message per line).
 
    It runs the MontClip engine itself, in this process: app/server/server.js (the editor's HTTP server on 127.0.0.1,
-   which the plugin's task view frames) and app/server/mcp-server.js's fablecut_* tools, called in-process. Nothing
+   which the plugin's task view frames) and app/server/mcp-server.js's montclip_* tools, called in-process. Nothing
    here re-implements editing: every change goes through the engine's own tools and its one project /
    revision / undo chain. app/ is a copy of the repository root made by build.cjs; never edit it.
 
@@ -160,10 +160,10 @@ async function boot() {
   const port = await freePort(PREFERRED_PORT);
   const token = newToken();
   Object.assign(process.env, {
-    PORT: String(port), FABLECUT_PORT: String(port), HOST: "127.0.0.1",
-    FABLECUT_DATA_DIR: DATA,
+    PORT: String(port), MONTCLIP_PORT: String(port), HOST: "127.0.0.1",
+    MONTCLIP_DATA_DIR: DATA,
     MONTCLIP_HOST: "cindy", MONTCLIP_EMBED_TOKEN: token, MONTCLIP_SHELL: "cindy",
-    FABLECUT_NO_AUTOSTART: "1",   // the engine is this process: mcp-server must never spawn a second one
+    MONTCLIP_NO_AUTOSTART: "1",   // the engine is this process: mcp-server must never spawn a second one
     // only the pinned LGPL build fetched into the data folder (montclip_install_ffmpeg); never one from PATH
     MONTCLIP_FFMPEG_PACKAGED: "1", MONTCLIP_FFMPEG_DIR: FFMPEG_DIR,
     MONTCLIP_FFMPEG_REMEDY: "In Cindy, install it from the MontClip editor tab's banner, or ask the chat to run montclip_install_ffmpeg.",
@@ -212,7 +212,7 @@ async function taskProjects(p) {
     dir: path.join(DATA, 'cindy-project-tasks'), dataDir: DATA,
   });
   const receipt = await projectSwitchTasks.call({ scope: JSON.stringify([p.session, 'projects']),
-    name: 'fablecut_projects', args, key: idempotency_key, taskId, wait_ms, waitForCompletion: true },
+    name: 'montclip_projects', args, key: idempotency_key, taskId, wait_ms, waitForCompletion: true },
   async () => {
     const result = await binder.projects(p.session, args);
     projectSwitched = result.projectSwitched;
@@ -479,11 +479,11 @@ const METHODS = {
 // Bind and operate in one queue: async readline listeners otherwise interleave at every await.
 let taskOperations = Promise.resolve();
 function dispatch(method, params) {
-  const long = method === 'montclip/call' && ['fablecut_transcribe', 'fablecut_captions', 'fablecut_songs', 'fablecut_highlights'].includes(params.name);
+  const long = method === 'montclip/call' && ['montclip_transcribe', 'montclip_captions', 'montclip_songs', 'montclip_highlights'].includes(params.name);
   let project;
   const run = async () => {
     const p = { ...params };
-    if (p.session && method === 'montclip/call' && p.name === 'fablecut_projects' &&
+    if (p.session && method === 'montclip/call' && p.name === 'montclip_projects' &&
         (p.arguments?.taskId || ['new', 'open', 'duplicate'].includes(p.arguments?.action)))
       return taskProjects(p);
     if (p.session && ['montclip/call', 'montclip/ui', 'montclip/export-start'].includes(method)) {

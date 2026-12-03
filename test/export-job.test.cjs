@@ -8,21 +8,21 @@ const fs = require("node:fs"), path = require("node:path"), vm = require("node:v
 const MAIN = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
 
 function host() {
-  const calls = [], cards = [];
+  const calls = [], cards = []; let picks = 0;
   const job = { id: "x_job1", status: "pending", progress: 0 };
   let deliver = null, failDeliver = null;   // the copy into the chosen folder, held until the test lets it finish or fail
   let listener = null;
   const cindy = {
     onHostMessage: (fn) => { listener = fn; },
     send: async () => ({ ok: true }),
-    pick: async () => ({ ok: true, path: "/home/someone/Videos", name: "Videos" }),
+    pick: async () => { picks += 1; return { ok: true, path: "/home/someone/Videos", name: "Videos" }; },
     node: {
       async request(r) {
         calls.push({ method: r.method, params: r.params });
         const ok = (result) => ({ ok: true, result });
         switch (r.method) {
           case "montclip/bind": return ok({ project: "p_1", name: "demo" });
-          case "montclip/tools": return ok({ tools: [{ name: "fablecut_export", inputSchema: {} }, { name: "fablecut_status", inputSchema: {} }] });
+          case "montclip/tools": return ok({ tools: [{ name: "montclip_export", inputSchema: {} }, { name: "montclip_status", inputSchema: {} }] });
           case "montclip/call": return ok({ content: [{ type: "text", text: "called" }] });
           case "montclip/export-start": return ok({ id: job.id, status: "pending", progress: 0, via: "headless" });
           case "montclip/export-job": return ok({ ...job });
@@ -55,7 +55,7 @@ function host() {
     for (let i = 0; i < 400; i++) { if (pred()) return; await new Promise((r) => setTimeout(r, 2)); }
     assert.fail("timed out waiting for " + what);
   };
-  return { job, calls, cards, call, until, deliver: () => deliver && deliver(), failDeliver: () => failDeliver && failDeliver(), delivering: () => !!deliver };
+  return { job, calls, cards, call, until, picked: () => picks, deliver: () => deliver && deliver(), failDeliver: () => failDeliver && failDeliver(), delivering: () => !!deliver };
 }
 const methods = (h, m) => h.calls.filter((c) => c.method === m);
 
@@ -141,11 +141,11 @@ test("{cancel} stops the export in the engine", { timeout: 10000 }, async (t) =>
   await h.until(() => h.cards.some((c) => c.state === "done" && /没有导出/.test(c.html)), "the cancelled card");
 });
 
-test("call_tool fablecut_export answers at once (wait:false); a {job} check passes through as asked", { timeout: 10000 }, async (t) => {
+test("call_tool montclip_export answers at once (wait:false); a {job} check passes through as asked", { timeout: 10000 }, async (t) => {
   const h = host();
   t.after(() => { if (h.job.status === "running" || h.job.status === "pending") h.job.status = "cancelled"; });
-  await h.call("call_tool", { name: "fablecut_export", args: { preset: "youtube" } });
-  await h.call("call_tool", { name: "fablecut_export", args: { job: "x_9" } });
+  await h.call("call_tool", { name: "montclip_export", args: { preset: "youtube" } });
+  await h.call("call_tool", { name: "montclip_export", args: { job: "x_9" } });
   const sent = methods(h, "montclip/call").map((c) => JSON.stringify(c.params.arguments));
   assert.deepEqual(sent, [JSON.stringify({ preset: "youtube", wait: false }), JSON.stringify({ job: "x_9" })]);
 });
@@ -189,4 +189,43 @@ test("an in-memory export follower cannot be queried from another task", async t
   await h.call("montclip_export", {});
   const denied=await h.call("montclip_export", {job:"x_job1"}, "task-2");
   assert.equal(denied.ok,false); assert.equal(denied.errorCode,"EXPORT_TASK_MISMATCH");
+});
+
+// MontClip#383 (PG, 2026-12-03): the engine's export is also called montclip_export now, reached through call_tool, and
+// only that one cuts a part of the timeline or a quick sample. Called directly with start / end / preview, the plugin's
+// own export used to ignore them: a folder dialog, then the whole edit. It refuses before anything happens and names
+// the other path.
+test("the plugin's own montclip_export refuses start / end / preview and names call_tool: no dialog, no export", async () => {
+  for (const args of [{ start: 60, end: 70, preview: true }, { preview: true }, { start: 0, end: 5 }, { end: 5, folder: "default" }, { start: 0 }, { start: null }, { end: null }, { preview: null }]) {
+    const h = host();
+    const r = await h.call("montclip_export", args);
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.equal(r.errorCode, "EXPORT_PART_VIA_CALL_TOOL");
+    assert.ok(r.message.includes('call_tool({name:"montclip_export", args:{start, end, preview:true}})'), r.message);
+    assert.match(r.message, /Nothing was started and no dialog was shown/);
+    assert.equal(h.picked(), 0, "the folder dialog was not shown");
+    assert.equal(methods(h, "montclip/export-start").length, 0, "no export was started");
+    assert.equal(h.cards.length, 0, "no card was drawn");
+  }
+  // {job} and {cancel} are answered as before even with such a parameter beside them, and a plain call still exports
+  const h = host();
+  h.job.status = "running";
+  const started = await h.call("montclip_export", {});
+  assert.equal(started.result.job, "x_job1", JSON.stringify(started));
+  assert.equal(h.picked(), 1);
+  assert.equal(methods(h, "montclip/export-start").length, 1);
+  assert.equal((await h.call("montclip_export", { job: "x_job1", preview: true })).result.job, "x_job1");
+  h.job.status = "cancelled";
+});
+
+test("the descriptions say which montclip_export and montclip_status they are (MontClip#383)", () => {
+  const g = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "ghost.json"), "utf8"));
+  const d = (name) => g.tools.find((x) => x.name === name).description;
+  assert.match(d("montclip_export"), /^插件自己的导出，直接调/);
+  assert.ok(d("montclip_export").includes('call_tool({name:"montclip_export", args:{start, end, preview:true}})'));
+  assert.match(d("montclip_export"), /不接受 start \/ end \/ preview/);
+  assert.match(d("montclip_status"), /插件自己的状态工具，直接调/);
+  assert.ok(d("montclip_status").includes('call_tool({name:"montclip_status"})'));
+  assert.match(d("list_tools"), /经 call_tool 调的是引擎的/);
+  assert.match(MAIN, /call_tool\(\{name:"montclip_export"\}\) is the engine/);
 });

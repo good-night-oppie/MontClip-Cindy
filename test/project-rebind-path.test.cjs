@@ -41,15 +41,15 @@ test('#43 worker passes the new binding to read, edit, undo and export after ano
   const switchCode = source.slice(source.indexOf('async function taskProjects('), source.indexOf('const METHODS ='));
   const dispatchCode = source.slice(source.indexOf('let taskOperations ='), source.indexOf('/* Leaving'));
   vm.runInContext(switchCode + dispatchCode + '\nthis.dispatch = dispatch;', context);
-  await context.dispatch('montclip/call', { session: 'video', name: 'fablecut_projects', arguments: { action: 'new', name: 'new' } });
+  await context.dispatch('montclip/call', { session: 'video', name: 'montclip_projects', arguments: { action: 'new', name: 'new' } });
   const target = binder.map().video;
   for (const [method, extra] of [
-    ['montclip/call', { name: 'fablecut_get_project' }],
-    ['montclip/call', { name: 'fablecut_patch_project' }],
+    ['montclip/call', { name: 'montclip_get_project' }],
+    ['montclip/call', { name: 'montclip_patch_project' }],
     ['montclip/ui', { cmd: 'undo' }],
     ['montclip/export-start', {}],
   ]) {
-    await context.dispatch('montclip/call', { session: 'dd', name: 'fablecut_get_project' });
+    await context.dispatch('montclip/call', { session: 'dd', name: 'montclip_get_project' });
     a.equal(calls.at(-1).project, b.project);
     await context.dispatch(method, { session: 'video', ...extra });
     a.equal(calls.at(-1).project, target, method + ' must select new task binding');

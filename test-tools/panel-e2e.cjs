@@ -35,7 +35,7 @@ async function cdp(wsUrl) {
   await sleep(800);
   out.editorAfterClick = (await rpc("montclip/ui", { cmd: "state" })).result;
   out.nowLine = await panel.eval(`[...document.querySelectorAll('#lines li')].findIndex(li => li.classList.contains('now'))`);
-  await rpc("montclip/call", { name: "fablecut_patch_project", arguments: { ops: [{ op: "updateClip", id: "c", set: { props: { text: "第三句（改过）" } } }] } });
+  await rpc("montclip/call", { name: "montclip_patch_project", arguments: { ops: [{ op: "updateClip", id: "c", set: { props: { text: "第三句（改过）" } } }] } });
   await sleep(1500);
   out.afterAgentEdit = await panel.eval(`[...document.querySelectorAll('#lines button')].map(b => b.textContent).pop()`);
   console.log(JSON.stringify(out));

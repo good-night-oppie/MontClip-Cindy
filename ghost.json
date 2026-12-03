@@ -13,7 +13,7 @@
   "tools": [
     {
       "name": "montclip_status",
-      "description": "启动（如未启动）MontClip 引擎，切到这个任务自己的项目，返回引擎状态、ffmpeg 是否已装、MP4 导出实际由哪个 FFmpeg 编码（mp4Export：MontClip 下载的那份没有软件 H.264 编码器（只能用显卡编码），没有能用的显卡编码器时由这台电脑自己的 FFmpeg 编码）、数据目录，以及剪辑器页是否已打开（撤销/重做需要它打开）。聊天里会出现一张状态卡；剪辑器没打开时卡上有「在这个任务里打开剪辑器」按钮。先调这个。",
+      "description": "启动（如未启动）MontClip 引擎，切到这个任务自己的项目，返回引擎状态、ffmpeg 是否已装、MP4 导出实际由哪个 FFmpeg 编码（mp4Export：MontClip 下载的那份没有软件 H.264 编码器（只能用显卡编码），没有能用的显卡编码器时由这台电脑自己的 FFmpeg 编码）、数据目录，以及剪辑器页是否已打开（撤销/重做需要它打开）。聊天里会出现一张状态卡；剪辑器没打开时卡上有「在这个任务里打开剪辑器」按钮。先调这个。这是插件自己的状态工具，直接调；引擎另有一个同名操作，经 call_tool({name:\"montclip_status\"}) 调，返回的是文字的项目概况，不出状态卡。",
       "parameters": {
         "type": "object",
         "properties": {}
@@ -21,7 +21,7 @@
     },
     {
       "name": "list_tools",
-      "description": "列出 MontClip 引擎的剪辑操作（fablecut_*）。不传 category 返回类目概览；传 category 返回该类目每个操作的名称、说明、参数 schema 和该类目 RULES。类目：project（读/改时间线，删段用这里）、versions（版本）、audio、speech（听写/字幕）、export、other。",
+      "description": "列出 MontClip 引擎的剪辑操作（montclip_*）。其中 montclip_status、montclip_export 两个引擎操作和插件自己的两个工具同名、行为不同：经 call_tool 调的是引擎的（文字的项目概况；导出直接写进数据目录，可用 start / end / preview 只导一段或一个小样），直接调的是插件自己的（状态卡；导出让用户选文件夹）。不传 category 返回类目概览；传 category 返回该类目每个操作的名称、说明、参数 schema 和该类目 RULES。类目：project（读/改时间线，删段用这里）、versions（版本）、audio、speech（听写/字幕）、export、other。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -34,13 +34,13 @@
     },
     {
       "name": "call_tool",
-      "description": "执行一个 MontClip 剪辑操作。name 来自 list_tools 的返回（如 fablecut_patch_project、fablecut_versions）；args 按该操作的 inputSchema 传。改动写进这个任务的项目，剪辑器页会自动刷新，每次改动是剪辑器撤销栈里的一步。",
+      "description": "执行一个 MontClip 剪辑操作。name 来自 list_tools 的返回（如 montclip_patch_project、montclip_versions）；args 按该操作的 inputSchema 传。改动写进这个任务的项目，剪辑器页会自动刷新，每次改动是剪辑器撤销栈里的一步。",
       "parameters": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
-            "description": "操作名，例如 fablecut_patch_project"
+            "description": "操作名，例如 montclip_patch_project"
           },
           "args": {
             "type": "object",
@@ -86,7 +86,7 @@
     },
     {
       "name": "montclip_export",
-      "description": "把这个任务的剪辑导出成文件，并存到用户在系统对话框里选的文件夹（不覆盖同名文件）。开始导出后立刻返回任务号 job 和进度（导出是在这个任务的剪辑器标签页里渲染的，不要跟主播说切走也不会断），聊天里的卡片一直显示进度；之后用 montclip_export {job} 查（立刻返回），status 为 done 时文件才算导好并存进了文件夹；导好了但没能存进文件夹时 status 为 failed（phase copyFailed、copied:false）；插件中途重载过、确认不了是否存进文件夹时 status 为 exported（文件在 exports 里，不算已存进文件夹）；{cancel:job} 停掉。导出还没做完时再调一次，返回的是同一个任务，不会再开一个。range 不传时：设了 IN/OUT 就导出那一段，否则整条时间线。preset 是交付预设（youtube、instagram-reels、master…，见 call_tool fablecut_encode_profiles）。folder:\"default\" 时不弹对话框，留在 MontClip 数据目录的 exports 里。需要先装 ffmpeg（montclip_status）。",
+      "description": "插件自己的导出，直接调：把这个任务的剪辑导出成文件，并存到用户在系统对话框里选的文件夹（不覆盖同名文件）。开始导出后立刻返回任务号 job 和进度（导出是在这个任务的剪辑器标签页里渲染的，不要跟主播说切走也不会断），聊天里的卡片一直显示进度；之后仍直接调 montclip_export {job} 查（立刻返回），status 为 done 时文件才算导好并存进了文件夹；导好了但没能存进文件夹时 status 为 failed（phase copyFailed、copied:false）；插件中途重载过、确认不了是否存进文件夹时 status 为 exported（文件在 exports 里，不算已存进文件夹）；{cancel:job} 停掉。导出还没做完时再调一次，返回的是同一个任务，不会再开一个。range 不传时：设了 IN/OUT 就导出那一段，否则整条时间线。preset 是交付预设（youtube、instagram-reels、master…，见 call_tool montclip_encode_profiles）。folder:\"default\" 时不弹对话框，留在 MontClip 数据目录的 exports 里。需要先装 ffmpeg（直接调 montclip_status 看）。不接受 start / end / preview：带了会被拒绝，不弹对话框，也不开始导出。要只导一段或先看小样，改用引擎的导出 call_tool({name:\"montclip_export\", args:{start, end, preview:true}})，它直接写进数据目录的 exports/（小样在 previews/），不弹对话框。",
       "parameters": {
         "type": "object",
         "properties": {
