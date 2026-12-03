@@ -56,11 +56,28 @@ points are there), so hclust-cpp is in it.
 header templates are compiled into it: MIT, Copyright (c) 2017 Node.js API collaborators,
 `node-addon-api-8-LICENSE.md` (taken at v8.3.0 `398eec6b`; the file is the same in every 8.x release up to v8.9.2).
 
+**Node.js headers in `sherpa-onnx.node`.** napi.h includes `node_api.h`, which includes `js_native_api.h`,
+`js_native_api_types.h` and `node_api_types.h`. The last three hold only function declarations, types and constants
+(no inline functions, no code-generating macros). `node_api.h`'s `NAPI_MODULE` / `NAPI_MODULE_INIT` macros, used through
+node-addon-api's `NODE_API_MODULE`, expand to two functions compiled into the addon (`node_api_module_get_api_version_v1`
+and `napi_register_module_v1`), so Node.js's own licence ships as `nodejs-24.22.1-LICENSE.txt` (MIT, Copyright Node.js
+contributors; Node.js v24.22.1, commit `ce7aaf1c`, the Node 24 release current when the addon was built with
+`node-version: '24'`; these four headers are identical from v24.22.1 to v24.23.0, and the macro is unchanged since v24.0.0).
+
 **Second Eigen, in `sherpa-onnx-c-api.dll` (MPL-2.0 §3.2).** kaldi-decoder compiles `eigen.cc` against Eigen. In this
 build the Eigen comes from sherpa-onnx's own `cmake/eigen.cmake` (it is found before kaldi-decoder's): Eigen 5.0.1,
 not modified, source at https://gitlab.com/libeigen/eigen/-/tree/5.0.1, archive
 https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz (SHA-256
 `e9c326dc8c05cd1e044c71f30f1b2e34a6161a3b6ecf445d56b53ff1669e3dec`, the hash sherpa-onnx pins).
+
+**Eigen's other licence files.** Eigen is primarily MPL-2.0; some of its files contain third-party code under
+BSD-3-Clause, the MINPACK notice or Apache-2.0 (`COPYING.README`). Both Eigens ship these files, each taken at its own
+commit and checked by size and SHA-256: `eigen-1d8b82b0-COPYING.BSD.txt`, `eigen-1d8b82b0-COPYING.MINPACK.txt`,
+`eigen-1d8b82b0-COPYING.APACHE.txt`, `eigen-1d8b82b0-COPYING.README.txt` (ONNX Runtime's Eigen) and
+`eigen-5.0.1-COPYING.BSD.txt`, `eigen-5.0.1-COPYING.MINPACK.txt`, `eigen-5.0.1-COPYING.APACHE.txt`,
+`eigen-5.0.1-COPYING.README.txt` (kaldi-decoder's Eigen); the two sets are byte for byte the same. The MPL-2.0 text
+itself is the "Eigen" section of `licenses/onnxruntime-1.28.2-ThirdPartyNotices.txt` (its lines 417-800), which applies
+to both.
 
 ONNX Runtime at `33ca9628` (`cmake/deps.txt`) builds in, among others: abseil-cpp 20250814.0 (Apache-2.0), protobuf
 v21.12 (BSD-3-Clause), onnx v1.22.0 (Apache-2.0), flatbuffers v23.5.26 (Apache-2.0), re2 2024-07-02 (BSD-3-Clause),
