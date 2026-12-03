@@ -96,7 +96,7 @@ test("the built package carries exactly the pinned bytes, the ONNX Runtime LICEN
   }
   assert.deepEqual(fs.readdirSync(BUNDLE).sort(), [...top.map((p) => p.name), "NOTICE.md", "audition-pins.json", "licenses"].sort());
   assert.deepEqual(fs.readdirSync(path.join(BUNDLE, "licenses")).sort(), texts.map((p) => p.name.replace(/^licenses\//, "")).sort());
-  assert.equal(texts.length, 16, "ORT LICENSE + notices, 12 component licence files, 2 Eigen patches");
+  assert.equal(texts.length, 25, "ORT LICENSE + notices, 13 component licence files, 2 Eigen patches, 2 x 4 Eigen licence files");
   const notice = fs.readFileSync(path.join(BUNDLE, "NOTICE.md"), "utf8");
   assert.match(notice, /csukuangfj/); assert.match(notice, /not show the build is safe/); assert.doesNotMatch(notice, /signed by Microsoft|issued by Microsoft\b(?! this)/i);
   assert.match(notice, /eigen-mirror\/eigen\/tree\/1d8b82b0740839c0de7f1242a3585e3390ff5f33/);
