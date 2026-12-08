@@ -318,4 +318,4 @@
   - `server/asr-local.js`（行号以 `b7de39a2` 为准）：`speechWords` 第 113 行、对 `needsWholeFallback` 的调用第 124 行、`createAsr` 第 134 行、尾裁静音第 251 行；命中时重听整段；中段自然停顿闭合（`!flushed && audio.length < VAD.maxSpeechDuration * RATE`）裁去 `VAD.minSilenceDuration`（`0.5` 秒）尾段，文件末尾 `vad.flush()` 不裁尾；在无新增 gap 条件下取 `wordChars(whole.words) > wordChars(merged.words)` 一侧（保留 `#441` 硬切缝单侧字兜底）。
   - `CLAUDE.md` 第 905–916 行、`docs/docs/transcripts/index.html` 第 53 行、`CHANGELOG.md` 第 10 行：如实记录已知边界「带伴奏的长歌唱段分片后仍可能漏个别字」。
 - **未收进 SKILL 正文的增量及原因**：`test/asr-split.test.js`、`test/asr-split-local.test.js` 为纯确定性单测；MontClip-Cindy `main` 已随 #120 把 `engine-lock.json`（blob `b56861b2`）指向 MontClip `commit 22061e56`，本 SKILL 不因锁变化改写正文。
-- **仍开放 PR（`gh pr list` 核对）**：MontClip 开着 #451（NLE 互换导出 `.otio/.fcpxml/.edl/.srt`）、#452（动态图形 schema）、#456（本任务上一轮同步 PR，本轮追加）；MontClip-Cindy 开着 #119（本任务上一轮同步 PR，本轮追加）；均无其他改 `skills/` 的开放 PR。
+- **仍开放 PR（`gh pr list` 核对；**本节为历史记录，截点 `2026-12-08T05:00Z`**）**：当时 MontClip 开着 #451（NLE 互换导出 `.otio/.fcpxml/.edl/.srt`）、#452（动态图形 schema）、#456（本任务上一轮同步 PR，本轮追加）；MontClip-Cindy 开着 #119（本任务上一轮同步 PR，本轮追加）。**随后 #451 已于 `2026-12-08T04:10:14Z` 合入 `22061e56`；当前状态以本节上方 `06:20Z` 截点为准。**
