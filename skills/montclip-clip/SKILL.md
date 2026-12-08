@@ -420,7 +420,7 @@ montclip_patch_project {ops:[{op:"addClip", clip:{kind:"shape", track:"V3", star
 | 中文按字精确剪（README 说中文目前只有句级时间） | 用「按句选段」按句子剪。要细到字时，在时间线上按「←/→」逐帧找切点，再用 `split` 切开。 |
 | AI 生成画面、配音、BGM 库、去原字幕、人声分离 [MK][MX] | 不在 MontClip 里做。用有授权的外部素材，「+ 导入」进来。 |
 | AI 人像抠像 | 只在浏览器版用：每次重开 MontClip 后第一次启用都要联网下载 MediaPipe 资产，弹窗会先问主播本人（「要联网下载 AI 抠像吗？」，会写明连接 jsDelivr、只下载不上传、抠像在本机算）；她点「联网下载」才下载，Esc / 「先不用」就不启用。资产按钉死版本逐字节校验，校验失败不能用。桌面版没有这个入口（提示可改用按颜色抠像）。导出若包含 AI 抠像片段，「边播边录」会被拒绝，预览/导出的蒙版缺失也会拒绝；Agent 不能代答同意。它抠的是人像，不是观众昵称/礼物打码。 |
-| 导出剪映草稿、EDL、FCPXML、OTIO [MX][SC] | 第三方工程格式还没有（仍在 PR #451 开放中）。只能导出成片、SRT/VTT 字幕（`montclip_captions {export:"srt"}`），以及 MontClip 自有的无损多序列包 **`montclip_scenes`**（`120000 ticks/s` 整数刻度，在 MontClip 工程间导出/导入不错帧，#443）。 |
+| 导出剪映草稿、EDL、FCPXML、OTIO [MX][SC] | 引擎侧已有：`#451` 于 2026-12-08T04:10:14Z 合入 `main` `22061e56`，`server/mcp-tools.js` 的 `montclip_export_interchange` 支持 `otio` / `fcpxml` / `edl` / `srt` 与 time-map。**插件侧是否已把这个工具暴露出来尚未核验，所以不写成“已可用”**；另可导出成片、SRT/VTT 字幕（`montclip_captions {export:"srt"}`），以及 MontClip 自有的无损多序列包 **`montclip_scenes`**（`120000 ticks/s` 整数刻度，在 MontClip 工程间导出/导入不错帧，#443）。 |
 | 去掉画面里已有的观众昵称弹幕层 | 只能盖住（§4），不能擦除。 |
 | 导出后自动发到平台 | 没有。在「导出队列」里「保存」后，人工上传；在桌面版素材库右键可用〔在文件夹里显示〕找到原片。 |
 | 把一小段交给外部模型挑毛病 | 已合并工具 `montclip_review` 与桌面端界面按钮〔检查这 10 秒〕（#326）和 OpenRouter 发送（#347 / #360），但「设置 › 审片发送」默认关闭且仅桌面版可发（另受每天 $10 / 单工程 100 MB 上限约束）。口径见 §5.6，不要未获授权自行替主播开启或发送。 |
