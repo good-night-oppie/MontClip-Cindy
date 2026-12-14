@@ -539,8 +539,8 @@ const METHODS = {
       throw Object.assign(new Error("the phone preview is off"), { code: "PREVIEW_OFF" });
     }
     const kept = mobileStore.get("previews", p.session);
-    mobileStore.set("previews", p.session, { job: r.body.id, project: p.project, start: w.start, end: w.end, revision: doc.revision || 0, createdAt: Date.now(), media: (kept && kept.media) || null });
-    return { job: r.body.id, start: w.start, end: w.end, status: "running", progress: 0, via: r.body.via };
+    const release = mobileStore.set("previews", p.session, { job: r.body.id, project: p.project, start: w.start, end: w.end, revision: doc.revision || 0, createdAt: Date.now(), media: (kept && kept.media) || null });
+    return { job: r.body.id, start: w.start, end: w.end, status: "running", progress: 0, via: r.body.via, release };
   },
   async "montclip/mobile-preview-status"(p) {
     if (!mobileStore.previewAllowed()) return { status: "off", release: [] };
@@ -580,8 +580,8 @@ const METHODS = {
     if (!rec || rec.job !== p.job || !/^[A-Za-z0-9]{8,128}$/.test(String(p.hash || "")) || !/^\.[a-z0-9]{1,8}$/.test(String(p.ext || "")))
       throw Object.assign(new Error("not this task's sample"), { code: "BAD_REQUEST" });
     const old = rec.media && rec.media.hash !== p.hash ? rec.media.hash : null;
-    mobileStore.set("previews", p.session, { ...rec, storedAt: Date.now(), media: { hash: p.hash, ext: p.ext, job: rec.job } });
-    return { release: old };
+    const evicted = mobileStore.set("previews", p.session, { ...rec, storedAt: Date.now(), media: { hash: p.hash, ext: p.ext, job: rec.job } });
+    return { release: [...new Set([...(old ? [old] : []), ...evicted])] };
   },
   /* Export the whole edit (or IN–OUT) as the project is set up, into MontClip's own exports folder: in this task's
      open editor tab, else headless — the engine's own queue, the same job the chat's export makes. Asked again
