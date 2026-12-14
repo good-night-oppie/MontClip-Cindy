@@ -34,7 +34,7 @@ The second shell around the one MontClip engine (the repository root). The first
   plugin's row on the phone; the computer must be on with Cindy running. The page is not the editor: it lists the tasks
   that have a project, draws the timeline, moves a playhead by touch, plays a quick sample (up to 30 s from the playhead,
   made by the engine's preview export and stored with Cindy through `cindy.media: ["deposit"]`), cuts IN–OUT out of the
-  timeline (the engine's `extract`; a version is saved first, and undo restores it when the editor tab is closed) and
+  timeline (the engine's `extract`; a version is saved first, and undo restores it — never the editor's own undo stack) and
   starts a 1080p / 720p MP4 export on the computer, whose progress it shows again after the phone app or the client
   changes. It talks only on its own channel, `montclip-mobile`, with a fixed list of requests (`MOBILE_REQUESTS` in
   `main.js`); it is never given the editor's address, its token, a path or a tool. With Cindy running elevated on
