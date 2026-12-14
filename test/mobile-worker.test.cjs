@@ -109,4 +109,13 @@ test("phone requests on the real worker: open, cut, undo and redo with the edito
   assert.equal((await rpc("montclip/mobile-preview-status", { session: S })).status, "none");
   assert.equal((await rpc("montclip/mobile-export-status", { session: S })).status, "none");
   assert.equal(await refused("montclip/mobile-preview-chunk", { session: S, offset: 0 }), "NOT_A_PREVIEW");
+
+  // the phone preview is off until the switch at the computer is turned on: no sample is made, nothing is stored
+  assert.equal((await rpc("montclip/mobile-projects", {})).preview, false);
+  assert.deepEqual(await rpc("montclip/mobile-preview-setting", {}), { on: false, release: [] });
+  assert.equal(await refused("montclip/mobile-preview-start", { session: S, start: 0 }), "PREVIEW_OFF");
+  assert.deepEqual(await rpc("montclip/mobile-preview-setting", { on: true }), { on: true, release: [] });
+  assert.equal((await rpc("montclip/mobile-projects", {})).preview, true);
+  assert.deepEqual(await rpc("montclip/mobile-preview-setting", { on: false }), { on: false, release: [] });
+  assert.equal(await refused("montclip/mobile-preview-start", { session: S, start: 0 }), "PREVIEW_OFF");
 });
