@@ -169,7 +169,7 @@ test("phone page at 320 px: list by code, open, touch seek, play the sample, edi
   assert.match(o.playingClock, /^0:06\.[4-9]|^0:0[7-9]/, "the clock follows the video: " + o.playingClock); assert.equal(o.paused, false); assert.equal(o.pausedOk, true);
   assert.equal(o.editDisabled, true, "cut/undo/redo/marks are disabled until write-side protection passes");
   assert.match(o.marks, /暂时停用/);
-  assert.equal(o.exportStart, /电脑正在导出… 0%/); assert.equal(o.preset, "web"); assert.equal(o.cancelShown, true);
+  assert.match(o.exportStart, /电脑正在导出… 0%/); assert.equal(o.preset, "web"); assert.equal(o.cancelShown, true);
   assert.equal(o.exportAsked, 1, "a second tap while it runs does not start another export");
   assert.match(o.exportDone, /导出好了：1 个文件/);
   assert.equal(o.idShape, true); assert.equal(o.uniqueIds, o.ids - 1, "only the lost request was repeated");
