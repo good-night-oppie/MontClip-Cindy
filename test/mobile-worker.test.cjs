@@ -50,72 +50,93 @@ function fixture(t) {
 }
 const shape = (v) => JSON.stringify(v.clips.map((c) => [c.track, c.start, c.duration]));
 
-test("phone requests on the real worker: open, cut, undo and redo with the editor closed", async (t) => {
+test("phone requests on the real worker: two same-length nickname projects, disabled edits, preview switch/release, unknown preset refused", async (t) => {
   const { rpc, refused, dir } = fixture(t);
-  const S = "phone-task-1";
-  const call = async (name, args) => (await rpc("montclip/call", { session: S, name, arguments: args || {} })).text;
+  const S1 = "phone-task-1", S2 = "phone-task-2";
+  const NICK1 = "观众昵称甲的直播片段", NICK2 = "观众昵称乙的直播片段";
+  const call = async (session, name, args) => (await rpc("montclip/call", { session, name, arguments: args || {} })).text;
 
   assert.deepEqual((await rpc("montclip/mobile-projects", {})).projects, [], "no task, no project to show");
-  assert.equal(await refused("montclip/mobile-open", { session: S }), "NO_SUCH_TASK", "a phone request never makes a task's project");
+  assert.equal(await refused("montclip/mobile-open", { session: S1 }), "NO_SUCH_TASK", "a phone request never makes a task's project");
   assert.equal(await refused("montclip/mobile-open", { session: "../x" }), "NO_SUCH_TASK");
 
-  await rpc("montclip/bind", { session: S });
+  // Create two same-length projects with mock nicknames (PG #125 minimal verification)
+  const b1 = await rpc("montclip/bind", { session: S1 });
   let imported;
-  try { imported = await call("montclip_import_media", { path: SAMPLE }); }
+  try { imported = await call(S1, "montclip_import_media", { path: SAMPLE }); }
   catch (e) { t.skip("the synthetic sample could not be imported on this machine (FFmpeg?): " + String(e.message).slice(0, 120)); return; }
-  let doc = JSON.parse(await call("montclip_get_project"));
-  if (!doc.media || !doc.media.length) { t.skip("the import left no media: " + String(imported).slice(0, 120)); return; }
-  if (!doc.clips.length) await call("montclip_patch_project", { ops: [{ op: "insert", mediaId: doc.media[0].id, at: 0, duration: 12 }], baseRevision: doc.revision });
+  let doc1 = JSON.parse(await call(S1, "montclip_get_project"));
+  if (!doc1.media || !doc1.media.length) { t.skip("the import left no media: " + String(imported).slice(0, 120)); return; }
+  await call(S1, "montclip_patch_project", { ops: [
+    { op: "setProject", name: NICK1 },
+    ...(doc1.clips.length ? [] : [{ op: "insert", mediaId: doc1.media[0].id, at: 0, duration: 12 }]),
+  ], baseRevision: doc1.revision });
+  const t1 = await rpc("montclip/editor-ticket", { session: S1 });
 
-  const list = (await rpc("montclip/mobile-projects", {})).projects;
-  assert.equal(list.length, 1); assert.equal(list[0].task, S);
-  assert.doesNotMatch(JSON.stringify(list), /p_[0-9a-f]{6,}|[A-Za-z]:\\\\|\/home\//, "the list names tasks, not project ids or paths");
+  const b2 = await rpc("montclip/bind", { session: S2 });
+  await call(S2, "montclip_import_media", { path: SAMPLE });
+  let doc2 = JSON.parse(await call(S2, "montclip_get_project"));
+  await call(S2, "montclip_patch_project", { ops: [
+    { op: "setProject", name: NICK2 },
+    ...(doc2.clips.length ? [] : [{ op: "insert", mediaId: doc2.media[0].id, at: 0, duration: 12 }]),
+  ], baseRevision: doc2.revision });
+  const t2 = await rpc("montclip/editor-ticket", { session: S2 });
 
-  const first = await rpc("montclip/mobile-open", { session: S });
+  assert.match(t1.mobileCode, /^MC-[0-9A-F]{6}$/);
+  assert.match(t2.mobileCode, /^MC-[0-9A-F]{6}$/);
+  assert.notEqual(t1.mobileCode, t2.mobileCode, "two same-length projects get distinct stable codes");
+  assert.equal(b1.mobileCode, t1.mobileCode);
+  assert.equal(b2.mobileCode, t2.mobileCode);
+
+  const listRes = await rpc("montclip/mobile-projects", {});
+  const list = listRes.projects;
+  assert.equal(list.length, 2);
+  const byTask = Object.fromEntries(list.map((x) => [x.task, x]));
+  assert.equal(byTask[S1].code, t1.mobileCode);
+  assert.equal(byTask[S2].code, t2.mobileCode);
+  assert.equal("name" in byTask[S1], false);
+  assert.equal("name" in byTask[S2], false);
+  assert.doesNotMatch(JSON.stringify(list), /观众昵称|p_[0-9a-f]{6,}|[A-Za-z]:\\\\|\/home\//, "no real project name, nickname, project id or path in list");
+
+  const first = await rpc("montclip/mobile-open", { session: S1 });
+  assert.equal(first.code, t1.mobileCode);
+  assert.equal("name" in first, false);
+  assert.equal(first.previewAllowed, false);
+  assert.equal(first.editEnabled, false);
   assert.ok(first.duration > 5, "the sample is on the timeline"); assert.equal(first.editorOpen, false);
   assert.deepEqual(first.steps, { undo: 0, redo: 0 });
-  assert.doesNotMatch(JSON.stringify(first), new RegExp(path.basename(dir)), "nothing of the data folder goes to the phone");
+  assert.doesNotMatch(JSON.stringify(first), new RegExp("观众昵称|" + path.basename(dir)), "no nickname or data folder in open view");
 
-  const key = "cut-key-0001";
-  assert.equal(await refused("montclip/mobile-cut", { session: S, from: 1, to: 3, baseRevision: first.revision - 1, key }), "STALE");
-  assert.equal(await refused("montclip/mobile-cut", { session: S, from: 3, to: 1, baseRevision: first.revision, key }), "BAD_RANGE");
-  assert.equal(await refused("montclip/mobile-cut", { session: S, from: 1, to: 3, baseRevision: first.revision, key, expectedProject: "p_other" }), "PROJECT_CHANGED");
-  assert.equal(shape(await rpc("montclip/mobile-open", { session: S })), shape(first), "a refused cut changes nothing");
+  const second = await rpc("montclip/mobile-open", { session: S2 });
+  assert.equal(second.code, t2.mobileCode);
+  assert.notEqual(second.project, first.project);
+  assert.doesNotMatch(JSON.stringify(second), /观众昵称/);
 
-  const cut = await rpc("montclip/mobile-cut", { session: S, from: 1, to: 3, baseRevision: first.revision, key, expectedProject: first.project });
-  assert.ok(Math.abs(cut.duration - (first.duration - 2)) < 0.01, "two seconds are gone and the gap is closed");
-  assert.ok(cut.revision > first.revision); assert.deepEqual(cut.steps, { undo: 1, redo: 0 });
-  // the same request again (the phone resends until it hears back): not cut twice
-  const again = await refused("montclip/mobile-cut", { session: S, from: 1, to: 3, baseRevision: first.revision, key, expectedProject: first.project });
-  const now = await rpc("montclip/mobile-open", { session: S });
-  assert.ok(Math.abs(now.duration - cut.duration) < 0.01, "a repeated cut request does not cut again (" + again + ")");
+  // Cut, undo, redo are disabled at the worker write entry point pending #480 write-side protection
+  assert.equal(await refused("montclip/mobile-cut", { session: S1, from: 1, to: 3, baseRevision: first.revision, key: "cut-key-0001", expectedProject: first.project }), "EDIT_DISABLED");
+  assert.equal(await refused("montclip/mobile-undo", { session: S1, baseRevision: first.revision, expectedProject: first.project }), "EDIT_DISABLED");
+  assert.equal(await refused("montclip/mobile-undo", { session: S1, baseRevision: first.revision, expectedProject: first.project, redo: true }), "EDIT_DISABLED");
+  assert.equal(shape(await rpc("montclip/mobile-open", { session: S1 })), shape(first), "disabled edits change nothing");
 
-  const undone = await rpc("montclip/mobile-undo", { session: S });
-  assert.equal(undone.via, "version"); assert.equal(shape(undone), shape(first), "undo brings the timeline back exactly");
-  assert.deepEqual(undone.steps, { undo: 0, redo: 1 });
-  const redone = await rpc("montclip/mobile-undo", { session: S, redo: true });
-  assert.equal(shape(redone), shape(cut)); assert.deepEqual(redone.steps, { undo: 1, redo: 0 });
-  assert.equal(shape(await rpc("montclip/mobile-undo", { session: S })), shape(first));
-  assert.equal(await refused("montclip/mobile-undo", { session: S }), "NOTHING_TO_UNDO");
+  // Unknown export preset must be rejected with BAD_REQUEST (QQ #125)
+  assert.equal(await refused("montclip/mobile-export-start", { session: S1, expectedProject: first.project, preset: "unknown-preset" }), "BAD_REQUEST");
 
-  // changed on the computer after a phone cut: the phone's checkpoint no longer describes the project
-  const base = await rpc("montclip/mobile-open", { session: S });
-  await rpc("montclip/mobile-cut", { session: S, from: 0.5, to: 1.5, baseRevision: base.revision, key: "cut-key-0002" });
-  doc = JSON.parse(await call("montclip_get_project"));
-  await call("montclip_patch_project", { ops: [{ op: "extract", from: 0, to: 0.5 }], baseRevision: doc.revision });
-  assert.equal(await refused("montclip/mobile-undo", { session: S }), "CHANGED_SINCE");
+  assert.deepEqual(await rpc("montclip/mobile-seek", { session: S1, t: 2 }), { synced: false });
+  assert.equal((await rpc("montclip/mobile-preview-status", { session: S1 })).status, "off");
+  assert.equal((await rpc("montclip/mobile-export-status", { session: S1 })).status, "none");
+  assert.equal(await refused("montclip/mobile-preview-chunk", { session: S1, offset: 0 }), "NOT_A_PREVIEW");
 
-  assert.deepEqual(await rpc("montclip/mobile-seek", { session: S, t: 2 }), { synced: false });
-  assert.equal((await rpc("montclip/mobile-preview-status", { session: S })).status, "none");
-  assert.equal((await rpc("montclip/mobile-export-status", { session: S })).status, "none");
-  assert.equal(await refused("montclip/mobile-preview-chunk", { session: S, offset: 0 }), "NOT_A_PREVIEW");
-
-  // the phone preview is off until the switch at the computer is turned on: no sample is made, nothing is stored
-  assert.equal((await rpc("montclip/mobile-projects", {})).preview, false);
+  // Preview switch: off by default, late deposit refused when off or released
+  assert.equal(listRes.preview, false);
   assert.deepEqual(await rpc("montclip/mobile-preview-setting", {}), { on: false, release: [] });
-  assert.equal(await refused("montclip/mobile-preview-start", { session: S, start: 0 }), "PREVIEW_OFF");
+  assert.equal(await refused("montclip/mobile-preview-start", { session: S1, start: 0 }), "PREVIEW_OFF");
   assert.deepEqual(await rpc("montclip/mobile-preview-setting", { on: true }), { on: true, release: [] });
   assert.equal((await rpc("montclip/mobile-projects", {})).preview, true);
+  assert.equal((await rpc("montclip/mobile-preview-status", { session: S1 })).status, "none");
+  // Simulate release on leaving page
+  assert.deepEqual(await rpc("montclip/mobile-preview-release", { session: S1 }), { released: 0, release: [] });
   assert.deepEqual(await rpc("montclip/mobile-preview-setting", { on: false }), { on: false, release: [] });
-  assert.equal(await refused("montclip/mobile-preview-start", { session: S, start: 0 }), "PREVIEW_OFF");
+  assert.equal((await rpc("montclip/mobile-preview-status", { session: S1 })).status, "off");
+  assert.equal(await refused("montclip/mobile-preview-start", { session: S1, start: 0 }), "PREVIEW_OFF");
+  assert.equal(await refused("montclip/mobile-preview-kept", { session: S1, job: "x_late", hash: "abcdef0123456789", ext: ".mp4" }), "BAD_REQUEST");
 });

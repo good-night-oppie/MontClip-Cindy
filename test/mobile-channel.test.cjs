@@ -62,7 +62,8 @@ test("every request the page sends is one the computer knows, and nothing else i
   const js = PAGE.find(([f]) => f === "panel.js")[1];
   const asked = [...new Set([...js.matchAll(/\bask\("([a-z-]+)"/g)].map((m) => m[1]))].sort();
   asked.push(...[...js.matchAll(/change\("([a-z-]+)"/g)].map((m) => m[1]));
-  const known = ["hello", "open", "cut", "undo", "redo", "seek", "preview-start", "preview-status", "export-start", "export-status", "export-cancel"];
+  asked.push(...[...js.matchAll(/type:\s*"([a-z-]+)"/g)].map((m) => m[1]));
+  const known = ["hello", "open", "cut", "undo", "redo", "seek", "preview-start", "preview-status", "preview-release", "export-start", "export-status", "export-cancel"];
   assert.deepEqual([...new Set(asked)].sort(), [...known].sort());
   const h = host({});
   for (const type of ["editor", "token", "call", "montclip/call", "mobile-preview-setting", "__proto__", "constructor", "toString", ""]) {
@@ -73,17 +74,18 @@ test("every request the page sends is one the computer knows, and nothing else i
   assert.equal((await h.ask("hello", {}, "short")).length, 0, "a request without a proper id is not answered");
 });
 
-test("a request is answered once and a repeat is answered again without running again", async () => {
-  let cuts = 0;
-  const h = host({ "montclip/mobile-cut": async (p) => { cuts++; return { session: p.session, project: "p_1", revision: 4, cut: { from: p.from, to: p.to } }; } });
-  const body = { session: "task-1", project: "p_1", from: 1, to: 3, baseRevision: 3 };
-  const [a] = await h.ask("cut", body, "cut-00000001");
-  assert.equal(a.ok, true); assert.equal(a.requestId, "cut-00000001"); assert.equal(a.answer, true); assert.equal(a.revision, 4);
-  const [b] = await h.ask("cut", body, "cut-00000001");
-  assert.deepEqual(b, a); assert.equal(cuts, 1);
-  const sentToWorker = h.calls.find((c) => c.method === "montclip/mobile-cut").params;
-  assert.deepEqual(Object.keys(sentToWorker).sort(), ["baseRevision", "expectedProject", "from", "key", "session", "to"]);
-  assert.equal(sentToWorker.key, "cut-00000001", "the request's id is the engine's idempotency key");
+test("cut, undo and redo are disabled at the channel layer pending write-side protection, and repeat requests are answered once", async () => {
+  let seeks = 0;
+  const h = host({ "montclip/mobile-seek": async () => { seeks++; return { synced: true }; } });
+  for (const type of ["cut", "undo", "redo"]) {
+    const [r] = await h.ask(type, { session: "task-1", project: "p_1", from: 1, to: 3, baseRevision: 3 });
+    assert.equal(r.ok, false, type); assert.equal(r.code, "EDIT_DISABLED", type);
+  }
+  assert.equal(h.calls.length, 0, "disabled write actions never reach the worker");
+  const [a] = await h.ask("seek", { session: "task-1", t: 2 }, "seek-0000001");
+  assert.equal(a.ok, true); assert.equal(a.requestId, "seek-0000001"); assert.equal(a.answer, true);
+  const [b] = await h.ask("seek", { session: "task-1", t: 2 }, "seek-0000001");
+  assert.deepEqual(b, a); assert.equal(seeks, 1);
 });
 
 test("the preview switch is the computer's: on the desktop channel only, and turning it off lets the stored samples go", async () => {
@@ -127,12 +129,12 @@ test("the phone is never handed the editor's address or its token, whatever it a
 test("a failure reaches the phone as a code and a plain sentence, not as the error", async () => {
   const h = host({
     "montclip/mobile-open": async () => { throw Object.assign(new Error("ENOENT: C:\\Users\\streamer\\MontClip-Cindy\\projects\\p_9\\project.json"), { code: "NO_SUCH_TASK" }); },
-    "montclip/mobile-undo": async () => { throw Object.assign(new Error("at Object.<anonymous> (C:\\x\\worker.cjs:1:1)"), { code: "SOMETHING_NEW" }); },
+    "montclip/mobile-seek": async () => { throw Object.assign(new Error("at Object.<anonymous> (C:\\x\\worker.cjs:1:1)"), { code: "SOMETHING_NEW" }); },
     "montclip/mobile-export-status": async () => ({ job: "x_1", status: "failed", progress: 0.4, code: "EXPORT_ELEVATED_CINDY", error: "refused: C:\\Program Files\\Cindy", files: [] }),
   });
   const [a] = await h.ask("open", { session: "task-1" });
   assert.equal(a.ok, false); assert.equal(a.code, "NO_SUCH_TASK"); assert.match(a.message, /项目找不到了/);
-  const [b] = await h.ask("undo", { session: "task-1", project: "p_1" });
+  const [b] = await h.ask("seek", { session: "task-1", t: 1 });
   assert.equal(b.code, "SOMETHING_NEW"); assert.match(b.message, /这一步没有做成/);
   const [c] = await h.ask("export-status", { session: "task-1" });
   assert.equal(c.ok, true); assert.equal(c.status, "failed"); assert.equal(c.code, "EXPORT_ELEVATED_CINDY");
@@ -176,8 +178,8 @@ test("a failed job tells the phone a written sentence, never the engine's own wo
 
 test("export from the phone: a preset from the list, progress, and a file count only", async () => {
   const h = host({
-    "montclip/mobile-export-start": async (p) => ({ job: "x_3", status: "running", progress: 0, files: [], preset: p.preset }),
     "montclip/mobile-export-status": async () => ({ job: "x_3", status: "done", progress: 1, files: 1 }),
+    "montclip/mobile-export-start": async (p) => ){ job: "x_3", status: "running", progress: 0, files: [], preset: p.preset }),
     "montclip/mobile-export-cancel": async () => ({ job: "x_3", cancelling: true }),
   });
   const [a] = await h.ask("export-start", { session: "task-1", project: "p_1", preset: "youtube", folder: "C:\\Users\\streamer\\Desktop", args: ["-f"] });
