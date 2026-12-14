@@ -1073,6 +1073,7 @@ channel.onmessage = async (e) => {
     // the settings page's switch for the phone preview (this channel is not given to the phone page)
     else if (m.type === 'mobile-preview-setting') {
       const r = await node('montclip/mobile-preview-setting', typeof m.on === 'boolean' ? { on: m.on } : {});
+      scheduleMobileSweep(r && r.nextExpiryAt);
       a = { on: r.on === true, released: await releaseMedia(r.release) };
     }
     // the main view's button: open that task's editor tab and go to the task (Cindy checks it follows a real click)
@@ -1162,13 +1163,26 @@ async function releaseMedia(hashes) {
   return ok.length;
 }
 const MOBILE_SWEEP_MS = 15 * 60 * 1000;
+const MOBILE_MAX_DELAY_MS = 24 * 60 * 60 * 1000;
 let mobileSweeping = false;
+let mobileExpiryTimer = null;
+/** Schedule an exact timer at the earliest preview expiry so first release_media fires at <= 24h while online. */
+function scheduleMobileSweep(nextExpiryAt) {
+  if (!mobileChannel) return;
+  if (mobileExpiryTimer) { clearTimeout(mobileExpiryTimer); mobileExpiryTimer = null; }
+  if (!Number.isFinite(nextExpiryAt)) return;
+  const delay = Math.min(MOBILE_MAX_DELAY_MS, Math.max(0, nextExpiryAt - Date.now()));
+  const t = setTimeout(() => { mobileExpiryTimer = null; sweepMobilePreviews(); }, delay);
+  if (t && typeof t.unref === 'function') t.unref();
+  mobileExpiryTimer = t;
+}
 /** Periodic & startup sweep: expires >24h previews and retries failed release_media even without new phone activity. */
 async function sweepMobilePreviews() {
   if (mobileSweeping) return 0;
   mobileSweeping = true;
   try {
     const r = await node('montclip/mobile-preview-sweep');
+    scheduleMobileSweep(r && r.nextExpiryAt);
     return await releaseMedia(r && r.release);
   } catch (e) { return 0; }
   finally { mobileSweeping = false; }
@@ -1195,6 +1209,7 @@ function depositPreview(session, st) {
     try { kept = await node('montclip/mobile-preview-kept', { session, job: st.job, hash: String(r.hash), ext }); }
     catch (e) { await releaseMedia([String(r.hash)]); throw e; }
     const rel = Array.isArray(kept.release) ? kept.release : (kept.release ? [kept.release] : []);
+    scheduleMobileSweep(kept.nextExpiryAt);
     await releaseMedia(rel);
     return { ...st, status: 'ready', media: { hash: String(r.hash), ext } };
   })().finally(() => mobileDeposits.delete(session));
@@ -1209,20 +1224,22 @@ function mobilePreviewView(st) {
   return o;
 }
 const MOBILE_REQUESTS = {
-  hello: async () => { const { release, ...list } = await node('montclip/mobile-projects'); await releaseMedia(release); return list; },
-  open: async (m) => { const { release, ...view } = await node('montclip/mobile-open', { session: mobileTask(m) }); await releaseMedia(release); return view; },
+  hello: async () => { const { release, nextExpiryAt, ...list } = await node('montclip/mobile-projects'); scheduleMobileSweep(nextExpiryAt); await releaseMedia(release); return list; },
+  open: async (m) => { const { release, nextExpiryAt, ...view } = await node('montclip/mobile-open', { session: mobileTask(m) }); scheduleMobileSweep(nextExpiryAt); await releaseMedia(release); return view; },
   cut: () => { throw Object.assign(new Error('mobile editing is disabled'), { code: 'EDIT_DISABLED' }); },
   undo: () => { throw Object.assign(new Error('mobile undo is disabled'), { code: 'EDIT_DISABLED' }); },
   redo: () => { throw Object.assign(new Error('mobile redo is disabled'), { code: 'EDIT_DISABLED' }); },
   seek: (m) => node('montclip/mobile-seek', { session: mobileTask(m), t: Number(m.t) }),
   'preview-start': async (m) => {
-    const { release, ...st } = await node('montclip/mobile-preview-start', { session: mobileTask(m), expectedProject: String(m.project || ''), start: Number(m.start) });
+    const { release, nextExpiryAt, ...st } = await node('montclip/mobile-preview-start', { session: mobileTask(m), expectedProject: String(m.project || ''), start: Number(m.start) });
+    scheduleMobileSweep(nextExpiryAt);
     await releaseMedia(release);
     return mobilePreviewView(st);
   },
   'preview-status': async (m) => {
     const session = mobileTask(m);
-    const { release, ...st0 } = await node('montclip/mobile-preview-status', { session });
+    const { release, nextExpiryAt, ...st0 } = await node('montclip/mobile-preview-status', { session });
+    scheduleMobileSweep(nextExpiryAt);
     await releaseMedia(release);
     let st = st0;
     if (st.status === 'made') st = await depositPreview(session, st);
@@ -1230,6 +1247,7 @@ const MOBILE_REQUESTS = {
   },
   'preview-release': async (m) => {
     const r = await node('montclip/mobile-preview-release', { session: mobileTask(m) });
+    scheduleMobileSweep(r && r.nextExpiryAt);
     return { released: await releaseMedia(r.release) };
   },
   'export-start': async (m) => mobileExportView(await node('montclip/mobile-export-start', { session: mobileTask(m), expectedProject: String(m.project || ''), preset: m.preset == null ? '' : String(m.preset) })),
