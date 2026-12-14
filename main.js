@@ -1052,6 +1052,8 @@ cindy.onHostMessage(async function (msg) {
 
 /* Pages ↔ logic page. A page posts {reqId, type}; the answer carries the same reqId. Pages resend until answered,
    so a request that repeats is answered again, not run again. */
+// the phone's own channel (the phone editor, at the end of this file); made first, so the desktop pages' channel stays the last one made
+const mobileChannel = new BroadcastChannel('montclip-mobile');
 const channel = new BroadcastChannel('montclip');
 const answered = new Map();
 channel.onmessage = async (e) => {
@@ -1084,4 +1086,119 @@ channel.onmessage = async (e) => {
   answered.set(m.reqId, a);
   if (answered.size > 200) answered.delete(answered.keys().next().value);
   channel.postMessage(a);
+};
+
+/* ── The phone editor (MontClip-Cindy#125, ADR-006) ──
+   Cindy's phone app shows mobile/panel.html in an isolated WebView and bridges one BroadcastChannel to this page:
+   'montclip-mobile' (ghost.json mobile.channels). It is a channel of its own on purpose — the 'montclip' channel
+   above hands the editor's address with its session token to the plugin's desktop pages, and no phone page may ask
+   for that. A phone request is {requestId, type, …}; only the types in MOBILE_REQUESTS exist. It can name a task that
+   already has a project, times on the timeline, and one of two export presets — never a path, a project it picks, a
+   tool or its arguments. The answer carries the same requestId; a request that repeats is answered again, not run
+   again (the page resends until it hears back, and the host may deliver late).
+   The sentences below are drafts (zh), waiting for JJ. A raw error never goes to the phone: its code and one of
+   these sentences do, and the whole error goes to the log. */
+const MOBILE_TEXT = {
+  NO_SUCH_TASK: '这个任务的项目找不到了，可能已经删掉。回到项目列表再选一次。',
+  EXPORT_RUNNING_ELSEWHERE: '电脑正在导出另一个项目，现在换过来会打断它。等它导完再打开这个项目。',
+  PROJECT_CHANGED: '这个任务换了项目。回到项目列表重新打开。',
+  STALE: '电脑上刚改过这个项目，手机上看到的已经不是最新的。已经重新读取，请再剪一次。',
+  BAD_RANGE: '入点和出点要在时间线里面，而且出点要在入点后面。',
+  NO_CHECKPOINT: '没能先存下一个版本，所以没有剪。再试一次。',
+  CUT_REFUSED: '这一段没有剪掉，项目没有改动。可能是轨道锁住了；在电脑上看一下再试。',
+  NOTHING_TO_UNDO: '没有可以撤销的手机剪切。',
+  NOTHING_TO_REDO: '没有可以重做的手机剪切。',
+  CHANGED_SINCE: '这次剪切之后项目又改过，手机上撤销不了。在电脑的剪辑器里撤销，或者让 AI 用版本记录恢复。',
+  RESTORE_FAILED: '没能恢复到剪之前的版本，项目没有改动。再试一次。',
+  EMPTY_TIMELINE: '时间线上还没有片段，没有可以预览的。',
+  PREVIEW_TOO_LARGE: '这段预览太大，传不到手机上。把播放头移到别处再试。',
+  DEPOSIT_FAILED: '预览做好了，但没能交给 Cindy 传到手机。再点一次「生成预览」。',
+  DATA_DIR_IN_USE: null,   // the engine's own sentence (DATA_DIR_IN_USE_TEXT)
+  OTHER: '这一步没有做成，项目没有改动。再试一次；还不行，在电脑上打开 MontClip 看一下。',
+};
+const MOBILE_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const mobileTask = (m) => { if (typeof m.session !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(m.session)) throw Object.assign(new Error('a task is required'), { code: 'NO_SUCH_TASK' }); return m.session; };
+/** A job that ended without its file, in the export card's own plain words. */
+function mobileFailure(code, reason, stage, progress) {
+  logProblem(code || 'EXPORT_FAILED', reason);
+  return plainFailure({ phase: 'failed', stage, code, reason, progress }).error;
+}
+function mobileExportView(x) {
+  const o = { job: x.job || null, status: x.status, progress: Math.round((x.progress || 0) * 100) / 100, files: x.files || [], already: x.already === true };
+  if (x.status === 'failed') Object.assign(o, { code: x.code || 'EXPORT_FAILED', message: mobileFailure(x.code, x.error, 'job', x.progress) });
+  if (x.status === 'gone') Object.assign(o, { code: 'NO_JOB', message: plainFailure({ phase: 'failed', code: 'NO_JOB' }).error });
+  return o;
+}
+/* The quick sample the engine made goes to the phone as media in the plugin's own name: read here piece by piece
+   (a worker line carries under 1 MB), stored with Cindy once (deposit_media), and the one before it let go. One at a
+   time per task. The phone then reads /media/<hash><ext> through Cindy's own page bridge. */
+const mobileDeposits = new Map();
+function depositPreview(session, st) {
+  if (mobileDeposits.has(session)) return mobileDeposits.get(session);
+  const run = (async () => {
+    const parts = [];
+    for (let offset = 0; offset != null;) {
+      const c = await node('montclip/mobile-preview-chunk', { session, offset }, { timeoutMs: 30000 });
+      parts.push(c.data); offset = c.next;
+    }
+    const r = await cindy.send({ type: 'cindy-request', kind: 'deposit_media', data: parts.join(''), label: 'MontClip mobile preview' });
+    if (!r || !r.ok || !r.hash) { logProblem('DEPOSIT_FAILED', (r && (r.errorCode || r.message)) || 'no answer'); return { ...st, status: 'failed', code: 'DEPOSIT_FAILED' }; }
+    const ext = /^\.?[a-z0-9]{1,8}$/i.test(String(r.ext || '')) ? '.' + String(r.ext).replace(/^\./, '').toLowerCase() : '.mp4';
+    const kept = await node('montclip/mobile-preview-kept', { session, job: st.job, hash: String(r.hash), ext });
+    if (kept.release) try { await cindy.send({ type: 'cindy-request', kind: 'release_media', hash: kept.release }); } catch (e) { /* its quota is given back at the next one */ }
+    return { ...st, status: 'ready', media: { hash: String(r.hash), ext } };
+  })().finally(() => mobileDeposits.delete(session));
+  mobileDeposits.set(session, run);
+  return run;
+}
+function mobilePreviewView(st) {
+  const o = { job: st.job || null, status: st.status, start: st.start, end: st.end, revision: st.revision, progress: Math.round((st.progress || 0) * 100) / 100 };
+  if (st.status === 'ready' && st.media) o.src = '/media/' + st.media.hash + st.media.ext;
+  if (st.status === 'failed') Object.assign(o, { code: st.code || 'EXPORT_FAILED',
+    message: Object.hasOwn(MOBILE_TEXT, st.code || '') && MOBILE_TEXT[st.code] ? MOBILE_TEXT[st.code] : mobileFailure(st.code, st.error, 'job', st.progress) });
+  return o;
+}
+const MOBILE_REQUESTS = {
+  hello: () => node('montclip/mobile-projects'),
+  open: (m) => node('montclip/mobile-open', { session: mobileTask(m) }),
+  cut: (m) => node('montclip/mobile-cut', { session: mobileTask(m), expectedProject: String(m.project || ''), from: Number(m.from), to: Number(m.to),
+    baseRevision: m.baseRevision, key: m.requestId }),
+  undo: (m) => node('montclip/mobile-undo', { session: mobileTask(m), expectedProject: String(m.project || '') }),
+  redo: (m) => node('montclip/mobile-undo', { session: mobileTask(m), expectedProject: String(m.project || ''), redo: true }),
+  seek: (m) => node('montclip/mobile-seek', { session: mobileTask(m), t: Number(m.t) }),
+  'preview-start': async (m) => mobilePreviewView(await node('montclip/mobile-preview-start', { session: mobileTask(m), expectedProject: String(m.project || ''), start: Number(m.start) })),
+  'preview-status': async (m) => {
+    const session = mobileTask(m);
+    let st = await node('montclip/mobile-preview-status', { session });
+    if (st.status === 'made') st = await depositPreview(session, st);
+    return mobilePreviewView(st);
+  },
+  'export-start': async (m) => mobileExportView(await node('montclip/mobile-export-start', { session: mobileTask(m), expectedProject: String(m.project || ''), preset: String(m.preset || '') })),
+  'export-status': async (m) => mobileExportView(await node('montclip/mobile-export-status', { session: mobileTask(m) })),
+  'export-cancel': (m) => node('montclip/mobile-export-cancel', { session: mobileTask(m) }),
+};
+/** What a failed phone request says: a code and a plain sentence. */
+function mobileError(type, err) {
+  const code = (err && typeof err.code === 'string' && err.code) || 'FAILED';
+  logProblem(code, err && err.message);
+  if (code === 'DATA_DIR_IN_USE') return { ok: false, code, message: String(err.message) };
+  if (Object.hasOwn(MOBILE_TEXT, code) && MOBILE_TEXT[code]) return { ok: false, code, message: MOBILE_TEXT[code] };
+  if (type === 'export-start' || type === 'preview-start') return { ok: false, code, message: plainFailure({ phase: 'failed', stage: 'start', code, reason: err && err.message }).error };
+  return { ok: false, code, message: MOBILE_TEXT.OTHER };
+}
+const mobileAnswered = new Map();
+mobileChannel.onmessage = async (e) => {
+  const m = e.data || {};
+  if (m.answer || typeof m.requestId !== 'string' || !MOBILE_ID.test(m.requestId)) return;
+  if (mobileAnswered.has(m.requestId)) { const a = mobileAnswered.get(m.requestId); if (a) mobileChannel.postMessage(a); return; }
+  mobileAnswered.set(m.requestId, null);
+  let a;
+  try {
+    if (!Object.hasOwn(MOBILE_REQUESTS, m.type)) throw Object.assign(new Error('unknown phone request'), { code: 'BAD_REQUEST' });
+    a = Object.assign({ ok: true }, await MOBILE_REQUESTS[m.type](m));
+  } catch (err) { a = mobileError(m.type, err); }
+  a = Object.assign(a, { requestId: m.requestId, answer: true, type: m.type });
+  mobileAnswered.set(m.requestId, a);
+  while (mobileAnswered.size > 300) mobileAnswered.delete(mobileAnswered.keys().next().value);
+  mobileChannel.postMessage(a);
 };
