@@ -30,13 +30,14 @@ function durationOf(doc) {
   return r3(end);
 }
 
-/** What the phone draws: the timeline's clips as blocks (id, track, start, duration, kind, a short name) — no media
- *  paths, no file names of the source, nothing but the timeline. Kept under one message: names go first, then clips. */
+/** What the phone draws: the timeline's clips as blocks (id, track, start, duration, kind) — no media
+ *  paths, no clip names (a clip's name is its source file's name, a text clip's is its words: either may carry a
+ *  viewer's nickname), nothing but the shape of the timeline. Kept under one message by dropping clips from the end. */
 function timelineView(doc) {
   const all = (Array.isArray(doc && doc.clips) ? doc.clips : [])
     .filter((c) => c && Number.isFinite(+c.start) && +c.duration > 0)
     .map((c) => ({ id: String(c.id), track: String(c.track || ""), start: r3(+c.start), duration: r3(+c.duration),
-      kind: String(c.kind || ""), name: cut(c.name || (c.props && c.props.text) || "", 24) }))
+      kind: String(c.kind || "") }))
     .sort((a, b) => a.start - b.start || a.track.localeCompare(b.track));
   const order = (t) => (/^V/i.test(t) ? 0 : /^A/i.test(t) ? 2 : 1);
   const tracks = [...new Set(all.map((c) => c.track))].sort((a, b) => order(a) - order(b) ||
@@ -47,7 +48,6 @@ function timelineView(doc) {
     duration: durationOf(doc), tracks, clips: all.slice(0, MAX_CLIPS), clipsTotal: all.length,
   };
   const size = () => Buffer.byteLength(JSON.stringify(view));
-  if (size() > MAX_VIEW_BYTES) for (const c of view.clips) delete c.name;
   while (size() > MAX_VIEW_BYTES && view.clips.length > 20) view.clips.length = Math.floor(view.clips.length * 0.8);
   return view;
 }
@@ -137,6 +137,27 @@ function createMobileStore({ file }) {
     },
     /** The editor's own undo ran, or the project moved on: these checkpoints no longer describe it. */
     forget(project) { const j = read(); delete j.undo[project]; delete j.redo[project]; write(j); },
+    /** Whether a sample may be stored with Cindy for the phone. Off until the user turns it on at the computer. */
+    previewAllowed() { return read().allowPreview === true; },
+    /** Turn it on or off. Off forgets every stored sample → the media hashes to let go. */
+    allowPreview(on) {
+      const j = read(), gone = on === true ? [] : Object.values(j.previews).map((v) => v && v.media && v.media.hash).filter(Boolean);
+      if (on !== true) j.previews = {};
+      j.allowPreview = on === true;
+      write(j);
+      return [...new Set(gone)];
+    },
+    /** Samples of tasks that are no longer there are forgotten → the media hashes to let go. */
+    sweepPreviews(alive) {
+      const j = read(), gone = [];
+      for (const [session, v] of Object.entries(j.previews)) {
+        if (alive.includes(session)) continue;
+        if (v && v.media && v.media.hash) gone.push(v.media.hash);
+        delete j.previews[session];
+      }
+      if (gone.length) write(j);
+      return [...new Set(gone)];
+    },
     get(kind, session) { const v = read()[kind][session]; return v && typeof v === "object" ? v : null; },
     set(kind, session, value) {
       const j = read();
