@@ -488,7 +488,16 @@ const METHODS = {
     const projects = (list.projects || []).filter((x) => taskOf[x.id]).map((x) => ({ task: taskOf[x.id], name: String(x.name || "").slice(0, 60),
       active: !!x.active, modified: x.modified || null, duration: x.duration ?? null, clips: x.clips ?? null }))
       .sort((a, b) => Number(b.active) - Number(a.active) || String(b.modified || "").localeCompare(String(a.modified || ""))).slice(0, 60);
-    return { projects, ffmpeg: started.ffmpeg };
+    // a task that is gone leaves no sample behind with Cindy
+    return { projects, ffmpeg: started.ffmpeg, preview: mobileStore.previewAllowed(), release: mobileStore.sweepPreviews(Object.keys(binder.map())) };
+  },
+  /* The switch in the plugin's settings at the computer (never a phone request): may a sample be stored with Cindy for
+     the phone? Off by default. Turning it off forgets every stored sample and says which to let go. */
+  async "montclip/mobile-preview-setting"(p) {
+    if (typeof p.on !== "boolean") return { on: mobileStore.previewAllowed(), release: [] };
+    const release = mobileStore.allowPreview(p.on);
+    note({ event: "mobile-preview-setting", on: p.on, released: release.length });
+    return { on: p.on, release };
   },
   async "montclip/mobile-open"(p) { return mobileView(p); },
   /* Cut from→to out of the timeline and close the gap. A version is saved first — no cut without a way back — and the
@@ -545,6 +554,7 @@ const METHODS = {
   },
   /* A quick sample of up to 30 s from `start` (the engine's own preview export), for the phone to play. */
   async "montclip/mobile-preview-start"(p) {
+    if (!mobileStore.previewAllowed()) throw Object.assign(new Error("the phone preview is off"), { code: "PREVIEW_OFF" });
     const doc = await readDoc(), w = mobile.previewWindow(doc, p.start);
     const where = (await editorOpen(p)) ? "tab" : "headless";
     const r = await api("POST", "/api/export/request", { project: p.project, session: p.session, range: w, preview: true, where });
@@ -567,14 +577,14 @@ const METHODS = {
   },
   /* One piece of the sample this task's own preview job made (by the job, never by a name from the request). */
   async "montclip/mobile-preview-chunk"(p) {
-    const rec = mobileStore.get("previews", p.session);
+    const rec = mobileStore.previewAllowed() ? mobileStore.get("previews", p.session) : null;
     if (!rec) throw Object.assign(new Error("no sample"), { code: "NOT_A_PREVIEW" });
     const f = mobile.previewFile(await exportJob(rec.job, p.session), path.join(DATA, "previews"));
     return mobile.readChunk(f.file, f.bytes, p.offset);
   },
   /* The logic page stored the sample with Cindy (its media library): remember which, and say which older one to let go. */
   async "montclip/mobile-preview-kept"(p) {
-    const rec = mobileStore.get("previews", p.session);
+    const rec = mobileStore.previewAllowed() ? mobileStore.get("previews", p.session) : null;
     if (!rec || rec.job !== p.job || !/^[A-Za-z0-9]{8,128}$/.test(String(p.hash || "")) || !/^\.[a-z0-9]{1,8}$/.test(String(p.ext || "")))
       throw Object.assign(new Error("not this task's sample"), { code: "BAD_REQUEST" });
     const old = rec.media && rec.media.hash !== p.hash ? rec.media.hash : null;
@@ -625,10 +635,10 @@ async function mobileView(p, doc) {
   return { session: p.session, project: p.project, ...mobile.timelineView(doc || await readDoc()), editorOpen: await editorOpen(p),
     ffmpeg: ffmpegState(), browser: !!started.browser, steps: mobileStore.counts(p.project) };
 }
-/** An export job for the phone: status, progress and file names — never a path. */
+/** An export job for the phone: status, progress and how many files — never a path or a file name. */
 function mobileExport(job) {
-  const outs = job.result && Array.isArray(job.result.outputs) ? job.result.outputs.filter((o) => o && o.ok && o.file).map((o) => path.basename(String(o.file))) : [];
-  const files = job.status !== "done" ? [] : outs.length ? outs : job.src ? [path.basename(decodeURIComponent(String(job.src).split("?")[0]))] : [];
+  const outs = job.result && Array.isArray(job.result.outputs) ? job.result.outputs.filter((o) => o && o.ok && o.file) : [];
+  const files = job.status !== "done" ? 0 : outs.length || (job.src ? 1 : 0);
   return { job: job.id, status: job.status === "pending" ? "running" : job.status, progress: job.progress || 0, via: job.via || null,
     code: job.code || null, error: job.error || null, files };
 }
@@ -644,7 +654,7 @@ function dispatch(method, params) {
     if (p.session && method === 'montclip/call' && p.name === 'montclip_projects' &&
         (p.arguments?.taskId || ['new', 'open', 'duplicate'].includes(p.arguments?.action)))
       return taskProjects(p);
-    if (method.startsWith('montclip/mobile-') && method !== 'montclip/mobile-projects') {
+    if (method.startsWith('montclip/mobile-') && method !== 'montclip/mobile-projects' && method !== 'montclip/mobile-preview-setting') {
       await start();
       const want = mobile.SESSION_RE.test(String(p.session || '')) ? binder.map()[p.session] : null;
       const list = want ? (await api('GET', '/api/projects')).body || {} : {};
