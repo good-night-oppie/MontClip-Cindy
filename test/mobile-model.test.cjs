@@ -206,3 +206,24 @@ test("engine reserveExportPaths never overwrites an existing export and produces
   assert.equal(fs.readFileSync(r0.outPath, "utf8"), "first-export-bytes", "first export file is untouched");
   assert.equal(fs.readFileSync(r1.outPath, "utf8"), "second-export-bytes", "second export file is untouched");
 });
+
+test("createMobileStore pendingReleases persists across reload and clears only acknowledged hashes", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "montclip-mobile-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "mobile-pending.json");
+  const s1 = mobile.createMobileStore({ file });
+  const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
+  s1.allowPreview(true);
+  s1.set("previews", "t1", { job: "j1", project: "p1", storedAt: t0, media: { hash: "aaaa1111bbbb", ext: ".mp4", job: "j1" } });
+  s1.set("previews", "t2", { job: "j2", project: "p2", storedAt: t0, media: { hash: "cccc2222dddd", ext: ".mp4", job: "j2" } });
+  s1.sweepPreviews(["t1", "t2"], ["p1", "p2"], t0 + mobile.PREVIEW_TTL_MS);
+  assert.deepEqual(s1.pendingReleases().sort(), ["aaaa1111bbbb", "cccc2222dddd"]);
+
+  // Simulate restart: reload from disk; ack only one hash, the failed one must remain
+  const s2 = mobile.createMobileStore({ file });
+  assert.deepEqual(s2.pendingReleases().sort(), ["aaaa1111bbbb", "cccc2222dddd"]);
+  s2.ackReleased(["aaaa1111bbbb"]);
+  assert.deepEqual(s2.pendingReleases(), ["cccc2222dddd"]);
+  s2.ackReleased(["cccc2222dddd"]);
+  assert.deepEqual(s2.pendingReleases(), []);
+});
