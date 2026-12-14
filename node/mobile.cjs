@@ -113,12 +113,16 @@ function readChunk(file, bytes, offset) {
  *  (<data>/cindy-mobile.json): per project the versions a phone cut can go back to, per task its export and its
  *  preview. Names and numbers only. Written whole, to a temp file first. */
 function createMobileStore({ file }) {
+  const HASH_RE = /^[A-Za-z0-9]{8,128}$/;
   const read = () => {
     try {
       const j = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (j && typeof j === "object" && !Array.isArray(j)) return { undo: {}, redo: {}, exports: {}, previews: {}, ...j };
+      if (j && typeof j === "object" && !Array.isArray(j)) {
+        const pendingReleases = Array.isArray(j.pendingReleases) ? [...new Set(j.pendingReleases.filter((h) => HASH_RE.test(String(h))))] : [];
+        return { undo: {}, redo: {}, exports: {}, previews: {}, ...j, pendingReleases };
+      }
     } catch (e) { if (e.code !== "ENOENT") { /* an unreadable file is an empty one: history is lost, nothing else */ } }
-    return { undo: {}, redo: {}, exports: {}, previews: {} };
+    return { undo: {}, redo: {}, exports: {}, previews: {}, pendingReleases: [] };
   };
   const write = (j) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -127,6 +131,13 @@ function createMobileStore({ file }) {
     finally { fs.rmSync(tmp, { force: true }); }
   };
   const list = (j, kind, project) => (Array.isArray(j[kind][project]) ? j[kind][project] : []);
+  const addPending = (j, hashes) => {
+    const cur = new Set(Array.isArray(j.pendingReleases) ? j.pendingReleases : []);
+    for (const h of Array.isArray(hashes) ? hashes : []) {
+      if (HASH_RE.test(String(h))) cur.add(String(h));
+    }
+    j.pendingReleases = [...cur];
+  };
   return {
     counts(project) { const j = read(); return { undo: list(j, "undo", project).length, redo: list(j, "redo", project).length }; },
     top(kind, project) { const a = list(read(), kind, project); return a.length ? a[a.length - 1] : null; },
@@ -148,10 +159,13 @@ function createMobileStore({ file }) {
     forget(project) { const j = read(); delete j.undo[project]; delete j.redo[project]; write(j); },
     /** Whether a sample may be stored with Cindy for the phone. Off until the user turns it on at the computer. */
     previewAllowed() { return read().allowPreview === true; },
-    /** Turn it on or off. Off forgets every stored sample → the media hashes to let go. */
+    /** Turn it on or off. Off forgets every stored sample → the media hashes to let go (persisted until acked). */
     allowPreview(on) {
       const j = read(), gone = on === true ? [] : Object.values(j.previews).map((v) => v && v.media && v.media.hash).filter(Boolean);
-      if (on !== true) j.previews = {};
+      if (on !== true) {
+        addPending(j, gone);
+        j.previews = {};
+      }
       j.allowPreview = on === true;
       write(j);
       return [...new Set(gone)];
@@ -166,6 +180,7 @@ function createMobileStore({ file }) {
       const j = read(), v = j.previews[session];
       if (!v) return [];
       const hash = v && v.media && v.media.hash ? [v.media.hash] : [];
+      addPending(j, hash);
       delete j.previews[session];
       write(j);
       return hash;
@@ -184,8 +199,29 @@ function createMobileStore({ file }) {
         delete j.previews[session];
         dirty = true;
       }
-      if (dirty) write(j);
+      if (dirty) {
+        addPending(j, gone);
+        write(j);
+      }
       return [...new Set(gone)];
+    },
+    /** Persistent retry queue of deposited media hashes awaiting confirmed release_media(ok:true). */
+    pendingReleases() { return read().pendingReleases; },
+    /** Record media hashes that still need release_media (e.g. replaced hash or rejected late deposit). */
+    queueRelease(hashes) {
+      const j = read(), before = j.pendingReleases.length;
+      addPending(j, hashes);
+      if (j.pendingReleases.length !== before) write(j);
+      return j.pendingReleases;
+    },
+    /** Remove only hashes whose release_media actually succeeded (ok: true). */
+    ackReleased(hashes) {
+      const ok = new Set((Array.isArray(hashes) ? hashes : []).map(String));
+      if (!ok.size) return read().pendingReleases;
+      const j = read(), before = j.pendingReleases.length;
+      j.pendingReleases = j.pendingReleases.filter((h) => !ok.has(h));
+      if (j.pendingReleases.length !== before) write(j);
+      return j.pendingReleases;
     },
     get(kind, session) { const v = read()[kind][session]; return v && typeof v === "object" ? v : null; },
     set(kind, session, value) {
@@ -198,6 +234,7 @@ function createMobileStore({ file }) {
         }
         delete j[kind][k];
       }
+      if (kind === "previews" && evicted.length) addPending(j, evicted);
       write(j);
       return [...new Set(evicted)];
     },
