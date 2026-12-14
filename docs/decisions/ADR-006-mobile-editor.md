@@ -65,6 +65,7 @@
   2. **离开手机页或返回项目列表**：手机页在 `leave()` 和 `pagehide` 发送 `preview-release`，电脑端取消在途预览作业并调用 `release_media`。【码】
   3. **删除任务或项目**：`sweepPreviews` 在 `hello`/`open`/`preview-status` 时检查存活任务与项目，放掉已删任务或已删项目的小样。【码】
   4. **满 24 小时**：`sweepPreviews` 释放寄存满 24 小时（`PREVIEW_TTL_MS`）的小样（`test/mobile-model.test.cjs` 已测）。【码】
+- **寄存指纹存储与上限回收**：已寄存的小样指纹保存在 `<DATA>/cindy-mobile.json` 的 `previews[session].media.hash` 中。`createMobileStore().set("previews", …)` 超过 100 条淘汰最旧记录时，会在删除前收集被淘汰条目的 `media.hash` 并返回给 `node/worker.cjs`（`mobile-preview-start` / `mobile-preview-kept`），再由 `main.js` 调用 `release_media`，不会因上限淘汰漏放（`test/mobile-model.test.cjs` 与 `test/mobile-channel.test.cjs` 已测）。【码】
 - `release_media` 之后宿主是否立即删除磁盘上的字节：【未知】。
 - 整个手机入口没有单独的开关：停用或卸载插件才会去掉。宿主有没有「只关手机入口」的设置：【未知】。
 
@@ -94,7 +95,7 @@
 - `session` 先过格式检查（字母、数字、`_`、`-`，最多 128 个字），再必须是一个已经有项目的任务；它只用来查表，不拼进路径、URL 或命令。项目号由电脑查出，请求里的 `project` 只用来比对。【码】
 - 发给引擎的都是本机 HTTP 请求的 JSON 正文里的字段（数字、任务号、档位名），地址是固定的。【码】
 - 导出目录：MontClip 自己的导出文件夹，固定，请求里没有文件夹这个字段（多带的字段被丢掉，`test/mobile-channel.test.cjs` 带着 `folder` 和 `args` 试过）。【码】
-- 不覆盖已有文件：靠引擎现有的导出命名。隔离实测（#125 评论 7693683267）中同一项目同一档位导出第二次产生 `_1` 后缀、第一份保留。
+- 不覆盖已有文件：靠引擎现有的导出命名（`engine/server/server.js` `reserveExportPaths`，通过 `wx` 独占创建 `.part` 文件并按 `_1`、`_2` 递增）。隔离实测（#125 评论 7693683267）中同一项目同一档位导出第二次产生 `_1` 后缀、第一份保留；`test/mobile-model.test.cjs` 已补同名导出不覆盖自动测试。【码】
 - ffmpeg：本 PR 不组装任何 ffmpeg 参数。引擎用参数数组调 `spawn`，不经 shell（`engine/server/encode-profiles.js` 开头的说明；`engine/server` 里没有 `shell: true`）。手机能影响的只有档位名（二选一）和起止秒数（数字）。【码】
 - 预览文件：文件名来自这个任务自己的作业记录，必须是 `previews/` 里的一个普通文件名（不含分隔符、不以点开头），解析真实路径后仍在该文件夹内，最大 48 MiB。【码】
 
