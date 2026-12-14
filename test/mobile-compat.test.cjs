@@ -20,7 +20,7 @@ function cmpSemver(a, b) {
 }
 function selectMarketplaceRelease(releases, clientVersion) {
   return releases
-    .filter((r) => cmpSemver(clientVersion, r.minCindyVersior) >= 0)
+    .filter((r) => cmpSemver(clientVersion, r.minCindyVersion) >= 0)
     .sort((a, b) => cmpSemver(b.version, a.version))[0] || null;
 }
 
