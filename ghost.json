@@ -157,6 +157,7 @@
     "html": "panel.html",
     "position": "right"
   },
+  "settingsHtml": "settings.html",
   "mobile": {
     "channels": [
       "montclip-mobile"
