@@ -25,7 +25,7 @@
     undone: "撤销了。",
     redone: "重做了。",
     exporting: (p) => "电脑正在导出… " + p + "%。可以离开这个页面，导出不会停。",
-    exported: (f) => "导出好了：" + f + "。文件在电脑的 MontClip 导出文件夹里。",
+    exported: (n) => "导出好了：" + n + " 个文件，在电脑的 MontClip 导出文件夹里。",
     exportStopped: "导出已停止。",
     exportGone: "这次导出的记录找不到了（电脑上的 MontClip 可能重启过）。需要的话再导出一次。",
     already: "这个项目已经在导出，接着显示它的进度。",
@@ -172,7 +172,7 @@
       if (!at || !row) continue;
       const d = document.createElement("div");
       d.className = "clip" + (c.kind === "audio" ? " audio" : c.kind === "video" || c.kind === "image" ? "" : " other");
-      d.style.left = at.left + "%"; d.style.width = at.width + "%"; d.textContent = c.name || "";
+      d.style.left = at.left + "%"; d.style.width = at.width + "%";
       row.append(d);
     }
     const band = $("sampleBand"), sm = S.sample, at = sm ? M.place(sm.start, sm.end - sm.start, view) : null;
@@ -389,7 +389,7 @@
     meter.hidden = !(j && j.status === "running");
     if (!j) text.textContent = "";
     else if (j.status === "running") { const p = M.percent(j.progress); meter.firstElementChild.style.width = p + "%"; text.textContent = TEXT.exporting(p); }
-    else if (j.status === "done") text.textContent = TEXT.exported((j.files || []).join("、") || "MP4");
+    else if (j.status === "done") text.textContent = TEXT.exported(Math.max(1, Number(j.files) || 0));
     else if (j.status === "cancelled") text.textContent = TEXT.exportStopped;
     else if (j.status === "gone") text.textContent = TEXT.exportGone;
     else text.textContent = j.message || "";
