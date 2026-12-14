@@ -3,6 +3,7 @@
    'montclip-mobile' BroadcastChannel (48 KiB a message). Nothing here takes a path from a request: a request names a
    task (an id that is already bound to a project), a time on the timeline, or nothing. */
 "use strict";
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
@@ -11,6 +12,7 @@ const MAX_CLIPS = 200;                 // what one message carries; a longer tim
 const MAX_VIEW_BYTES = 36 * 1024;      // well under the host's 48 KiB a message
 const MIN_CUT = 0.05;                  // seconds: a cut shorter than a frame or two is a slip of the finger
 const PREVIEW_SEC = 30;                // the engine's own limit for a quick sample (server.js PREVIEW_MAX_SEC)
+const PREVIEW_TTL_MS = 24 * 60 * 60 * 1000; // 24 h max retention for deposited mobile previews
 const CHUNK_BYTES = 384 * 1024;        // a multiple of 3, so base64 pieces join; one stdout line stays under 1 MB
 const MAX_PREVIEW_BYTES = 48 * 1024 * 1024;   // under the host's 50 MB a deposit
 const STACK = 30;                      // undo / redo checkpoints kept per project
@@ -18,7 +20,13 @@ const EXPORT_PRESETS = ["youtube", "web"];   // the engine's delivery presets th
 
 const fail = (code, message, extra) => Object.assign(new Error(message), { code }, extra || {});
 const r3 = (n) => Math.round(n * 1000) / 1000;
-const cut = (s, n) => { const a = Array.from(String(s == null ? "" : s)); return a.length > n ? a.slice(0, n - 1).join("") + "…" : a.join(""); };
+
+/** Stable, non-reversible project code shown on both desktop and phone so the streamer can distinguish same-length
+ *  projects without sending any part of the real project name (PG #125, QQ #125). */
+function projectCode(projectId) {
+  const hex = crypto.createHash("sha256").update("montclip-mobile-project:" + String(projectId || "")).digest("hex");
+  return "MC-" + hex.slice(0, 6).toUpperCase();
+}
 
 /** The end of the timeline: where the last clip ends. */
 function durationOf(doc) {
@@ -30,20 +38,21 @@ function durationOf(doc) {
   return r3(end);
 }
 
-/** What the phone draws: the timeline's clips as blocks (id, track, start, duration, kind) — no media
- *  paths, no clip names (a clip's name is its source file's name, a text clip's is its words: either may carry a
- *  viewer's nickname), nothing but the shape of the timeline. Kept under one message by dropping clips from the end. */
-function timelineView(doc) {
+/** What the phone draws: the timeline's clips as blocks (id, index, track, start, duration, kind) — no project name,
+ *  no media paths, no clip names, no caption/transcript text (any of those may carry a viewer's nickname). Kept under
+ *  one message by dropping clips from the end. */
+function timelineView(doc, projectId) {
   const all = (Array.isArray(doc && doc.clips) ? doc.clips : [])
     .filter((c) => c && Number.isFinite(+c.start) && +c.duration > 0)
     .map((c) => ({ id: String(c.id), track: String(c.track || ""), start: r3(+c.start), duration: r3(+c.duration),
       kind: String(c.kind || "") }))
-    .sort((a, b) => a.start - b.start || a.track.localeCompare(b.track));
+    .sort((a, b) => a.start - b.start || a.track.localeCompare(b.track))
+    .map((c, i) => ({ ...c, index: i + 1 }));
   const order = (t) => (/^V/i.test(t) ? 0 : /^A/i.test(t) ? 2 : 1);
   const tracks = [...new Set(all.map((c) => c.track))].sort((a, b) => order(a) - order(b) ||
     (order(a) === 0 ? b.localeCompare(a, undefined, { numeric: true }) : a.localeCompare(b, undefined, { numeric: true })));
   const view = {
-    name: cut(doc && doc.name, 60), revision: Number.isFinite(doc && doc.revision) ? doc.revision : 0,
+    code: projectCode(projectId), revision: Number.isFinite(doc && doc.revision) ? doc.revision : 0,
     width: +(doc && doc.width) || null, height: +(doc && doc.height) || null, fps: +(doc && doc.fps) || null,
     duration: durationOf(doc), tracks, clips: all.slice(0, MAX_CLIPS), clipsTotal: all.length,
   };
@@ -147,15 +156,35 @@ function createMobileStore({ file }) {
       write(j);
       return [...new Set(gone)];
     },
-    /** Samples of tasks that are no longer there are forgotten → the media hashes to let go. */
-    sweepPreviews(alive) {
-      const j = read(), gone = [];
+    /** All current preview records [{session, job}] so turning off preview can cancel in-flight jobs. */
+    previewJobs() {
+      const j = read();
+      return Object.entries(j.previews).map(([session, v]) => ({ session, job: v && v.job })).filter((x) => x.job);
+    },
+    /** Forget one session's preview (e.g. leaving mobile page or returning to project list) → media hashes to release. */
+    clearPreview(session) {
+      const j = read(), v = j.previews[session];
+      if (!v) return [];
+      const hash = v && v.media && v.media.hash ? [v.media.hash] : [];
+      delete j.previews[session];
+      write(j);
+      return hash;
+    },
+    /** Samples of gone tasks, gone projects, or older than 24 h are forgotten → media hashes to release. */
+    sweepPreviews(aliveSessions, aliveProjects, now) {
+      const j = read(), gone = [], t = Number.isFinite(now) ? now : Date.now();
+      let dirty = false;
       for (const [session, v] of Object.entries(j.previews)) {
-        if (alive.includes(session)) continue;
+        const taskGone = Array.isArray(aliveSessions) && !aliveSessions.includes(session);
+        const projGone = Array.isArray(aliveProjects) && v && v.project && !aliveProjects.includes(v.project);
+        const ageBase = v && (Number.isFinite(v.storedAt) ? v.storedAt : v.createdAt);
+        const expired = Number.isFinite(ageBase) && (t - ageBase >= PREVIEW_TTL_MS);
+        if (!taskGone && !projGone && !expired) continue;
         if (v && v.media && v.media.hash) gone.push(v.media.hash);
         delete j.previews[session];
+        dirty = true;
       }
-      if (gone.length) write(j);
+      if (dirty) write(j);
       return [...new Set(gone)];
     },
     get(kind, session) { const v = read()[kind][session]; return v && typeof v === "object" ? v : null; },
@@ -168,5 +197,5 @@ function createMobileStore({ file }) {
   };
 }
 
-module.exports = { EXPORT_PRESETS, SESSION_RE, MAX_CLIPS, MAX_VIEW_BYTES, MIN_CUT, PREVIEW_SEC, CHUNK_BYTES, MAX_PREVIEW_BYTES,
-  durationOf, timelineView, checkCut, previewWindow, previewFile, readChunk, createMobileStore };
+module.exports = { EXPORT_PRESETS, SESSION_RE, MAX_CLIPS, MAX_VIEW_BYTES, MIN_CUT, PREVIEW_SEC, PREVIEW_TTL_MS, CHUNK_BYTES, MAX_PREVIEW_BYTES,
+  projectCode, durationOf, timelineView, checkCut, previewWindow, previewFile, readChunk, createMobileStore };
