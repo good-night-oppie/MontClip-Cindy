@@ -490,8 +490,9 @@ const METHODS = {
     const projects = (list.projects || []).filter((x) => taskOf[x.id]).map((x) => ({ task: taskOf[x.id], code: mobile.projectCode(x.id),
       active: !!x.active, modified: x.modified || null, duration: x.duration ?? null, clips: x.clips ?? null }))
       .sort((a, b) => Number(b.active) - Number(a.active) || String(b.modified || "").localeCompare(String(a.modified || ""))).slice(0, 60);
-    // release previews for deleted tasks, deleted projects, or anything older than 24 h
-    return { projects, ffmpeg: started.ffmpeg, preview: mobileStore.previewAllowed(), release: mobileStore.sweepPreviews(Object.keys(binder.map()), aliveIds) };
+    // release previews for deleted tasks, deleted projects, or anything older than 24 h (plus any previously failed releases)
+    mobileStore.sweepPreviews(Object.keys(binder.map()), aliveIds);
+    return { projects, ffmpeg: started.ffmpeg, preview: mobileStore.previewAllowed(), release: mobileStore.pendingReleases() };
   },
   /* The switch in the plugin's settings or desktop panel at the computer (never a phone request): may a sample be
      stored with Cindy for the phone? Off by default. Turning it off cancels running preview jobs (best effort),
@@ -505,12 +506,13 @@ const METHODS = {
         try { await METHODS["montclip/export-cancel"]({ id: j.job, session: j.session }); } catch { }
       }
     }
-    note({ event: "mobile-preview-setting", on: p.on, released: release.length });
-    return { on: p.on, release };
+    const pending = mobileStore.pendingReleases();
+    note({ event: "mobile-preview-setting", on: p.on, queued: release.length, pending: pending.length });
+    return { on: p.on, release: p.on === false ? pending : [] };
   },
   async "montclip/mobile-open"(p) {
-    const release = mobileStore.sweepPreviews(Object.keys(binder.map()));
-    return { ...(await mobileView(p)), release };
+    mobileStore.sweepPreviews(Object.keys(binder.map()));
+    return { ...(await mobileView(p)), release: mobileStore.pendingReleases() };
   },
   /* Mobile cut / undo / redo are disabled until write-side protection (#480 / #125) is signed off (PG 7694285284,
      Deja 7693800424). Neither the desktop undo stack nor unconditional version restore is ever called. */
@@ -539,12 +541,13 @@ const METHODS = {
       throw Object.assign(new Error("the phone preview is off"), { code: "PREVIEW_OFF" });
     }
     const kept = mobileStore.get("previews", p.session);
-    const release = mobileStore.set("previews", p.session, { job: r.body.id, project: p.project, start: w.start, end: w.end, revision: doc.revision || 0, createdAt: Date.now(), media: (kept && kept.media) || null });
-    return { job: r.body.id, start: w.start, end: w.end, status: "running", progress: 0, via: r.body.via, release };
+    mobileStore.set("previews", p.session, { job: r.body.id, project: p.project, start: w.start, end: w.end, revision: doc.revision || 0, createdAt: Date.now(), media: (kept && kept.media) || null });
+    return { job: r.body.id, start: w.start, end: w.end, status: "running", progress: 0, via: r.body.via, release: mobileStore.pendingReleases() };
   },
   async "montclip/mobile-preview-status"(p) {
-    if (!mobileStore.previewAllowed()) return { status: "off", release: [] };
-    const release = mobileStore.sweepPreviews(Object.keys(binder.map()));
+    if (!mobileStore.previewAllowed()) return { status: "off", release: mobileStore.pendingReleases() };
+    mobileStore.sweepPreviews(Object.keys(binder.map()));
+    const release = mobileStore.pendingReleases();
     const rec = mobileStore.get("previews", p.session);
     if (!rec) return { status: "none", release };
     const base = { job: rec.job, start: rec.start, end: rec.end, revision: rec.revision, release };
@@ -557,14 +560,26 @@ const METHODS = {
     if (job.status !== "done") return { ...base, status: job.status === "cancelled" ? "cancelled" : "failed", code: job.code || null, error: job.error || null };
     return { ...base, status: "made", bytes: mobile.previewFile(job, path.join(DATA, "previews")).bytes };
   },
+  /* Background/startup sweep: expire >24h or orphan previews without requiring engine boot or phone activity. */
+  async "montclip/mobile-preview-sweep"(p) {
+    const now = p && Number.isFinite(+p.now) ? +p.now : Date.now();
+    mobileStore.sweepPreviews(Object.keys(binder.map()), null, now);
+    return { release: mobileStore.pendingReleases() };
+  },
+  /* Confirm which hashes actually succeeded release_media(ok:true) so failed ones stay queued for retry. */
+  async "montclip/mobile-preview-released"(p) {
+    const remaining = mobileStore.ackReleased(p && p.hashes);
+    return { remaining: remaining.length };
+  },
   /* Release this session's preview (e.g. leaving mobile page or returning to project list) and cancel any in-flight preview job. */
   async "montclip/mobile-preview-release"(p) {
     const rec = mobileStore.get("previews", p.session);
-    const release = mobileStore.clearPreview(p.session);
+    mobileStore.clearPreview(p.session);
     if (rec && rec.job) {
       try { await METHODS["montclip/export-cancel"]({ id: rec.job, session: p.session }); } catch { }
     }
-    note({ event: "mobile-preview-release", released: release.length });
+    const release = mobileStore.pendingReleases();
+    note({ event: "mobile-preview-release", pending: release.length });
     return { released: release.length, release };
   },
   /* One piece of the sample this task's own preview job made (by the job, never by a name from the request). */
@@ -577,11 +592,15 @@ const METHODS = {
   /* The logic page stored the sample with Cindy (its media library): remember which, and say which older one to let go. */
   async "montclip/mobile-preview-kept"(p) {
     const rec = mobileStore.previewAllowed() ? mobileStore.get("previews", p.session) : null;
-    if (!rec || rec.job !== p.job || !/^[A-Za-z0-9]{8,128}$/.test(String(p.hash || "")) || !/^\.[a-z0-9]{1,8}$/.test(String(p.ext || "")))
+    const validHash = /^[A-Za-z0-9]{8,128}$/.test(String(p.hash || ""));
+    if (!rec || rec.job !== p.job || !validHash || !/^\.[a-z0-9]{1,8}$/.test(String(p.ext || ""))) {
+      if (validHash) mobileStore.queueRelease([String(p.hash)]);
       throw Object.assign(new Error("not this task's sample"), { code: "BAD_REQUEST" });
+    }
     const old = rec.media && rec.media.hash !== p.hash ? rec.media.hash : null;
-    const evicted = mobileStore.set("previews", p.session, { ...rec, storedAt: Date.now(), media: { hash: p.hash, ext: p.ext, job: rec.job } });
-    return { release: [...new Set([...(old ? [old] : []), ...evicted])] };
+    if (old) mobileStore.queueRelease([old]);
+    mobileStore.set("previews", p.session, { ...rec, storedAt: Date.now(), media: { hash: p.hash, ext: p.ext, job: rec.job } });
+    return { release: mobileStore.pendingReleases() };
   },
   /* Export the whole edit (or IN–OUT) as the project is set up, into MontClip's own exports folder: in this task's
      open editor tab, else headless — the engine's own queue, the same job the chat's export makes. Asked again
