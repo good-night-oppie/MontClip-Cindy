@@ -162,6 +162,18 @@ test("a finished sample is stored with Cindy once and the phone gets its media a
   assert.equal(h.sent.filter((m) => m.kind === "deposit_media").length, 1, "asked again, it is not stored again");
 });
 
+test("a failed job tells the phone a written sentence, never the engine's own words", async () => {
+  const h = host({
+    "montclip/mobile-export-status": async () => ({ job: "x_9", status: "failed", progress: 0.2, code: "EXPORT_AUDIO_FAILED", error: "观众小明的来电.wav 的声音没有混进去" }),
+    "montclip/mobile-export-start": async () => { throw Object.assign(new Error("观众小明的来电.wav is still pending"), { code: "EXPORT_AUDIO_FAILED" }); },
+  });
+  const [a] = await h.ask("export-status", { session: "task-1" });
+  assert.equal(a.status, "failed"); assert.equal(a.code, "EXPORT_AUDIO_FAILED"); assert.ok(a.message);
+  const [b] = await h.ask("export-start", { session: "task-1", project: "p_1", preset: "web" });
+  assert.equal(b.ok, false); assert.ok(b.message);
+  assert.doesNotMatch(JSON.stringify([a, b]), /小明|来电|\.wav/);
+});
+
 test("export from the phone: a preset from the list, progress, and a file count only", async () => {
   const h = host({
     "montclip/mobile-export-start": async (p) => ({ job: "x_3", status: "running", progress: 0, files: [], preset: p.preset }),
