@@ -11,13 +11,13 @@ const doc = (clips, extra) => Object.assign({ name: "演示", revision: 7, width
   clips: clips || [{ id: "c1", track: "V1", start: 0, duration: 8, kind: "video", name: "a.mp4" }, { id: "c2", track: "A1", start: 8, duration: 4, kind: "audio", name: "b.wav" }] }, extra);
 const code = (fn) => { try { fn(); } catch (e) { return e.code; } return null; };
 
-test("timelineView gives the phone names and times, never a path or a media source", () => {
+test("timelineView gives the phone the timeline's shape, never a clip name, a caption, a path or a media source", () => {
   const d = doc([{ id: "c1", track: "V1", start: 0, duration: 8, kind: "video", name: "a.mp4", src: "C:\\Users\\someone\\a.mp4", path: "C:\\Users\\someone\\a.mp4", mediaId: "m1" }],
     { media: [{ id: "m1", path: "C:\\Users\\someone\\a.mp4" }] });
   const v = mobile.timelineView(d), text = JSON.stringify(v);
   assert.equal(v.duration, 8); assert.equal(v.revision, 7); assert.equal(v.clips.length, 1);
-  assert.deepEqual(Object.keys(v.clips[0]).sort(), ["duration", "id", "kind", "name", "start", "track"]);
-  assert.doesNotMatch(text, /Users|someone|\\\\|media"/);
+  assert.deepEqual(Object.keys(v.clips[0]).sort(), ["duration", "id", "kind", "start", "track"]);
+  assert.doesNotMatch(text, /Users|someone|\\\\|media"|a\.mp4/);
 });
 
 test("timelineView stays under the phone bridge's message size for a very long timeline", () => {
@@ -95,6 +95,25 @@ test("the phone's undo steps are kept per project, survive a restart and are dro
   assert.deepEqual(s.counts("p2"), { undo: 1, redo: 0 });
   s.set("exports", "task-1", { job: "j1" });
   assert.deepEqual(mobile.createMobileStore({ file }).get("exports", "task-1"), { job: "j1" });
+});
+
+test("the phone preview is off until it is turned on, and turning it off forgets every stored sample", (t) => {
+  const dir = fs.mkdtempSync(path.join(ROOT, ".mobile-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "cindy-mobile.json");
+  const s = mobile.createMobileStore({ file });
+  assert.equal(s.previewAllowed(), false);
+  assert.deepEqual(s.allowPreview(true), []);
+  assert.equal(mobile.createMobileStore({ file }).previewAllowed(), true, "it is kept across restarts");
+  s.set("previews", "task-1", { job: "j1", media: { hash: "aaaaaaaa1111", ext: ".mp4", job: "j1" } });
+  s.set("previews", "task-2", { job: "j2", media: { hash: "bbbbbbbb2222", ext: ".mp4", job: "j2" } });
+  s.set("previews", "task-3", { job: "j3", media: null });
+  assert.deepEqual(s.sweepPreviews(["task-2", "task-3"]), ["aaaaaaaa1111"], "a task that is gone leaves no sample");
+  assert.equal(s.get("previews", "task-1"), null);
+  assert.deepEqual(s.sweepPreviews(["task-2", "task-3"]), []);
+  assert.deepEqual(s.allowPreview(false), ["bbbbbbbb2222"]);
+  assert.equal(s.previewAllowed(), false);
+  assert.equal(s.get("previews", "task-2"), null); assert.equal(s.get("previews", "task-3"), null);
 });
 
 test("page model: clock, zoom, touch position, marks and the sample", () => {
