@@ -6,6 +6,13 @@
 <link rel="stylesheet" href="frame.css">
 </head>
 <body data-view="panel" data-engine-path="/cindy/panel.html">
+<div id="mobileBar" hidden>
+  <span id="mobileCode" title="手机端项目列表显示的同一代号（不含真实项目名）"></span>
+  <label class="toggle" title="仅控制手机端 30 秒音画预览小样，不关闭时间线查看或导出">
+    <input type="checkbox" id="mobilePreviewToggle" disabled>
+    <span>手机音画预览（默认关）</span>
+  </label>
+</div>
 <div id="status">正在启动 MontClip…</div>
 <script src="problem-details.js"></script>
 <script src="frame.js"></script>
