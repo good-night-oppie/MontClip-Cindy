@@ -24,12 +24,18 @@ function host(methods, opts = {}) {
   };
   class BC { constructor(name) { this.name = name; this.out = []; channels.set(name, this); } postMessage(m) { this.out.push(m); } }
   const fakeSetTimeout = (fn, ms, ...a) => {
-    if (ms === 1000) { timers.push({ fn: () => fn(...a), ms }); return { unref() {} }; }
+    if (ms === 1000 || (opts.captureTimers && ms >= 0)) {
+      const entry = { fn: () => fn(...a), ms, cleared: false };
+      timers.push(entry);
+      return { unref() {}, _entry: entry };
+    }
     return setTimeout(fn, Math.min(ms, 2), ...a);
   };
+  const fakeClearTimeout = (t) => { if (t && t._entry) t._entry.cleared = true; else clearTimeout(t); };
   const fakeSetInterval = (fn, ms, ...a) => { intervals.push({ fn: () => fn(...a), ms }); return { unref() {} }; };
+  const FakeDate = opts.getNow ? Object.assign(function (...a) { return new Date(...a); }, Date, { now: () => opts.getNow() }) : Date;
   vm.runInNewContext(MAIN, { cindy, BroadcastChannel: BC, console: { warn() {}, log() {}, error() {} },
-    setTimeout: fakeSetTimeout, clearTimeout, setInterval: fakeSetInterval, clearInterval, Date, Promise, JSON, Math, URL, Object, Map, Number, String });
+    setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, setInterval: fakeSetInterval, clearInterval, Date: FakeDate, Promise, JSON, Math, URL, Object, Map, Number, String });
   const phone = channels.get("montclip-mobile");
   let n = 0;
   const ask = async (type, body, id) => {
@@ -309,4 +315,65 @@ test("abnormal disconnect + 24h fake clock (no new actions), release failure ret
     "host restart startup sweep compensates both expired >24h preview and previously failed pending hash",
   );
   assert.deepEqual(storeAfterRestart.pendingReleases(), [], "pendingReleases is empty after restart compensation");
+});
+
+test("staggered deposit 1s after a 15-min sweep triggers first release_media at <= 24h with zero new actions", async (t) => {
+  const os = require("node:os");
+  const mobile = require(path.join(ROOT, "node", "mobile.cjs"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "montclip-stagger-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const storeFile = path.join(dir, "cindy-mobile.json");
+  const store = mobile.createMobileStore({ file: storeFile });
+  store.allowPreview(true);
+
+  const sweepAt = Date.UTC(2026, 11, 14, 10, 0, 0);
+  let fakeNow = sweepAt;
+
+  let made = true;
+  const h = host({
+    "montclip/mobile-preview-sweep": async () => {
+      store.sweepPreviews(["task-s"], ["p_s"], fakeNow);
+      return { release: store.pendingReleases(), nextExpiryAt: store.nextExpiryAt() };
+    },
+    "montclip/mobile-preview-status": async () => {
+      store.sweepPreviews(["task-s"], ["p_s"], fakeNow);
+      if (made) {
+        made = false;
+        return { job: "j_s", start: 0, end: 12, revision: 1, status: "made", bytes: 6, release: store.pendingReleases(), nextExpiryAt: store.nextExpiryAt() };
+      }
+      return { status: "none", release: store.pendingReleases(), nextExpiryAt: store.nextExpiryAt() };
+    },
+    "montclip/mobile-preview-chunk": async () => ({ data: "QUJDREVG", next: null, bytes: 6 }),
+    "montclip/mobile-preview-kept": async (p) => {
+      store.set("previews", "task-s", { job: p.job, project: "p_s", storedAt: fakeNow, media: { hash: p.hash, ext: p.ext, job: p.job } });
+      return { release: store.pendingReleases(), nextExpiryAt: store.nextExpiryAt() };
+    },
+    "montclip/mobile-preview-released": async (p) => ({ remaining: store.ackReleased(p.hashes).length }),
+  }, { captureTimers: true, getNow: () => fakeNow });
+
+  // A 15-minute sweep happens at t = sweepAt (nothing stored yet)
+  h.intervals[0].fn();
+  await h.flush(); await h.flush();
+
+  // 1 second AFTER the 15-min sweep, a preview is deposited (next 15-min tick would be 24h + 14m59s later)
+  fakeNow = sweepAt + 1000;
+  const [st] = await h.ask("preview-status", { session: "task-s" });
+  assert.equal(st.ok, true);
+  assert.equal(st.status, "ready");
+  assert.equal("nextExpiryAt" in st, false, "nextExpiryAt is internal and never sent to the phone");
+
+  // Exact expiry timer must be scheduled for 24h from deposit (not waiting for the next 15-min sweep)
+  const expiryTimer = h.timers.filter((x) => !x.cleared && x.ms === mobile.PREVIEW_TTL_MS).pop();
+  assert.ok(expiryTimer, "exact expiry timer scheduled for PREVIEW_TTL_MS (24h)");
+  const scheduledAt = fakeNow + expiryTimer.ms;
+  assert.equal(scheduledAt, sweepAt + 1000 + mobile.PREVIEW_TTL_MS, "scheduled at exact deposit + 24h (<= 24h deadline)");
+
+  // Advance fake clock to exact 24h after deposit with ZERO new user/phone actions; do NOT fire 15-min interval
+  fakeNow = scheduledAt;
+  expiryTimer.fn();
+  await h.flush(); await h.flush();
+
+  const released = h.sent.filter((m) => m.kind === "release_media").map((m) => m.hash);
+  assert.deepEqual(released, ["abcdef0123456789"], "first release_media fires at exact 24h despite 1s stagger after sweep");
+  assert.deepEqual(store.pendingReleases(), []);
 });
