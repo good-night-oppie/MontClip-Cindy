@@ -1145,15 +1145,39 @@ function mobileExportView(x) {
    (a worker line carries under 1 MB), stored with Cindy once (deposit_media), and the one before it let go. One at a
    time per task. The phone then reads /media/<hash><ext> through Cindy's own page bridge. */
 const mobileDeposits = new Map();
-/** Let go of samples stored with Cindy → how many were asked for. */
+/** Let go of samples stored with Cindy → how many actually succeeded (ok: true). Failed ones stay queued for retry. */
 async function releaseMedia(hashes) {
-  let n = 0;
+  const ok = [];
   for (const hash of Array.isArray(hashes) ? hashes : []) {
     if (!/^[A-Za-z0-9]{8,128}$/.test(String(hash))) continue;
-    n++;
-    try { await cindy.send({ type: 'cindy-request', kind: 'release_media', hash }); } catch (e) { logProblem('RELEASE_FAILED', 'phone preview'); }
+    try {
+      const r = await cindy.send({ type: 'cindy-request', kind: 'release_media', hash });
+      if (r && r.ok === true) ok.push(String(hash));
+      else logProblem('RELEASE_FAILED', 'phone preview');
+    } catch (e) { logProblem('RELEASE_FAILED', 'phone preview'); }
   }
-  return n;
+  if (ok.length) {
+    try { await node('montclip/mobile-preview-released', { hashes: ok }); } catch (e) { /* re-acked on next sweep */ }
+  }
+  return ok.length;
+}
+const MOBILE_SWEEP_MS = 15 * 60 * 1000;
+let mobileSweeping = false;
+/** Periodic & startup sweep: expires >24h previews and retries failed release_media even without new phone activity. */
+async function sweepMobilePreviews() {
+  if (mobileSweeping) return 0;
+  mobileSweeping = true;
+  try {
+    const r = await node('montclip/mobile-preview-sweep');
+    return await releaseMedia(r && r.release);
+  } catch (e) { return 0; }
+  finally { mobileSweeping = false; }
+}
+if (mobileChannel) {
+  const boot = setTimeout(() => { sweepMobilePreviews(); }, 1000);
+  if (boot && typeof boot.unref === 'function') boot.unref();
+  const loop = setInterval(() => { sweepMobilePreviews(); }, MOBILE_SWEEP_MS);
+  if (loop && typeof loop.unref === 'function') loop.unref();
 }
 function depositPreview(session, st) {
   if (mobileDeposits.has(session)) return mobileDeposits.get(session);
