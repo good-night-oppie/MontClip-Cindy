@@ -64,9 +64,11 @@
   1. **关闭开关**：取消在途预览作业（尽力而为），忘掉所有记录并调用 `release_media`；正在寄存途中被关闭的迟到结果在 `mobile-preview-kept` 被拒后立即 `release_media`，不得恢复预览。【码】
   2. **离开手机页或返回项目列表**：手机页在 `leave()` 和 `pagehide` 发送 `preview-release`，电脑端取消在途预览作业并调用 `release_media`。【码】
   3. **删除任务或项目**：`sweepPreviews` 在 `hello`/`open`/`preview-status` 时检查存活任务与项目，放掉已删任务或已删项目的小样。【码】
-  4. **满 24 小时（含异常断连后无新操作与离线重开补偿）**：`main.js` 在插件启动后 1 秒执行一次启动补偿清扫，并每 15 分钟定时调用 `montclip/mobile-preview-sweep`（不依赖手机再次操作，也不必先启动引擎），释放寄存满 24 小时（`PREVIEW_TTL_MS`）或孤立任务的小样；假时钟与模拟宿主重开测试见 `test/mobile-channel.test.cjs` 与 `test/mobile-model.test.cjs`。【码】
+  4. **满 24 小时（含错峰精确到期触发、异常断连无新操作与离线重开补偿）**：`node/mobile.cjs` 的 `nextExpiryAt()` 计算最早到期时间，`main.js` 的 `scheduleMobileSweep` 为最早到期时间挂精确 `setTimeout`（在线正常情况下，即使在上一次定时清扫后 1 秒才寄存，首次 `release_media` 请求也在到期时刻 `<= 24h` 发出，不会晚近 15 分钟）；同时保留每 15 分钟后台清扫（作为失败重试与时钟漂移兜底）及插件启动后 1 秒的启动补偿清扫（不依赖手机再次操作，也不必先启动引擎）。假时钟错峰、无新操作、失败重试与模拟宿主重开测试见 `test/mobile-channel.test.cjs` 与 `test/mobile-model.test.cjs`。【码】
 - **寄存指纹存储、上限回收与失败重试**：已寄存的小样指纹保存在 `<DATA>/cindy-mobile.json` 的 `previews[session].media.hash` 中。所有应释放的指纹（关开关、离页、删任务/项目、满 24 小时、超过 100 条淘汰、被替换旧样本及被拒迟到寄存）先持久化写入同文件的 `pendingReleases` 队列；`main.js` 的 `releaseMedia` 仅在宿主返回 `ok: true` 时才计入成功数并调用 `montclip/mobile-preview-released` 移出队列，发送异常或返回非 `ok: true` 均计为 `0` 并留在 `pendingReleases` 中，待下次定时清扫、重启或任意手机请求继续重试（`test/mobile-model.test.cjs` 与 `test/mobile-channel.test.cjs` 已测）。【码】
-- **24 小时上限的客观边界（交 QQ 纳入授权说明）**：电脑关机或 Cindy 退出期间插件进程不运行，插件无法在宿主离线期间保证严格 24 小时物理删除，只能在 Cindy 下次启动时通过启动清扫立即补偿 `release_media`；宿主或服务端是否存在不依赖插件运行的硬 TTL：【未知】；`release_media` 之后宿主是否立即删除磁盘上的字节：【未知】。
+- **24 小时上限与物理删除的客观边界（交 QQ 纳入授权说明）**：
+  - **发出释放请求 vs 磁盘物理删除**：在线正常情况下，插件保证在寄存满 24 小时内发出首次 `release_media` 请求（失败则持久重试）；但 `release_media` 之后宿主是否立即删除磁盘上的字节属于宿主内部实现，状态为【未知】。
+  - **宿主离线/关机限制**：电脑关机或 Cindy 退出期间插件进程不运行，插件无法在宿主离线期间发出释放请求，只能在 Cindy 下次启动时通过启动清扫立即补偿 `release_media`；宿主或服务端是否存在不依赖插件运行的硬 TTL：【未知】。
 - 整个手机入口没有单独的开关：停用或卸载插件才会去掉。宿主有没有「只关手机入口」的设置：【未知】。
 
 ### 谁能读
