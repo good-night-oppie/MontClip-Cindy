@@ -1069,6 +1069,11 @@ channel.onmessage = async (e) => {
     else if (m.type === 'editor-ticket') a = await node('montclip/editor-ticket', { session: String(m.session || '') });
     else if (m.type === 'ffmpeg-state') a = await node('montclip/ffmpeg-spec');
     else if (m.type === 'overview') a = await node('montclip/overview');
+    // the settings page's switch for the phone preview (this channel is not given to the phone page)
+    else if (m.type === 'mobile-preview-setting') {
+      const r = await node('montclip/mobile-preview-setting', typeof m.on === 'boolean' ? { on: m.on } : {});
+      a = { on: r.on === true, released: await releaseMedia(r.release) };
+    }
     // the main view's button: open that task's editor tab and go to the task (Cindy checks it follows a real click)
     else if (m.type === 'open-task') {
       // An invalid explicit project task must never fall back to the foreground task.
@@ -1097,7 +1102,7 @@ channel.onmessage = async (e) => {
    tool or its arguments. The answer carries the same requestId; a request that repeats is answered again, not run
    again (the page resends until it hears back, and the host may deliver late).
    The sentences below are drafts (zh), waiting for JJ. A raw error never goes to the phone: its code and one of
-   these sentences do, and the whole error goes to the log. */
+   these sentences do; the log gets the code and the request type only. */
 const MOBILE_TEXT = {
   NO_SUCH_TASK: '这个任务的项目找不到了，可能已经删掉。回到项目列表再选一次。',
   EXPORT_RUNNING_ELSEWHERE: '电脑正在导出另一个项目，现在换过来会打断它。等它导完再打开这个项目。',
@@ -1112,6 +1117,8 @@ const MOBILE_TEXT = {
   RESTORE_FAILED: '没能恢复到剪之前的版本，项目没有改动。再试一次。',
   EMPTY_TIMELINE: '时间线上还没有片段，没有可以预览的。',
   PREVIEW_TOO_LARGE: '这段预览太大，传不到手机上。把播放头移到别处再试。',
+  PREVIEW_OFF: '手机预览没有打开。在电脑上打开 Cindy 的插件页，进 MontClip 的设置，打开「允许把预览小样送到手机」。',
+  NOT_A_PREVIEW: '这段预览已经不在了。再点一次「生成预览」。',
   DEPOSIT_FAILED: '预览做好了，但没能交给 Cindy 传到手机。再点一次「生成预览」。',
   DATA_DIR_IN_USE: null,   // the engine's own sentence (DATA_DIR_IN_USE_TEXT)
   OTHER: '这一步没有做成，项目没有改动。再试一次；还不行，在电脑上打开 MontClip 看一下。',
@@ -1120,11 +1127,11 @@ const MOBILE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const mobileTask = (m) => { if (typeof m.session !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(m.session)) throw Object.assign(new Error('a task is required'), { code: 'NO_SUCH_TASK' }); return m.session; };
 /** A job that ended without its file, in the export card's own plain words. */
 function mobileFailure(code, reason, stage, progress) {
-  logProblem(code || 'EXPORT_FAILED', reason);
+  logProblem(code || 'EXPORT_FAILED', 'phone request'); // the code only: the engine's own words may name a file
   return plainFailure({ phase: 'failed', stage, code, reason, progress }).error;
 }
 function mobileExportView(x) {
-  const o = { job: x.job || null, status: x.status, progress: Math.round((x.progress || 0) * 100) / 100, files: x.files || [], already: x.already === true };
+  const o = { job: x.job || null, status: x.status, progress: Math.round((x.progress || 0) * 100) / 100, files: Number(x.files) || 0, already: x.already === true };
   if (x.status === 'failed') Object.assign(o, { code: x.code || 'EXPORT_FAILED', message: mobileFailure(x.code, x.error, 'job', x.progress) });
   if (x.status === 'gone') Object.assign(o, { code: 'NO_JOB', message: plainFailure({ phase: 'failed', code: 'NO_JOB' }).error });
   return o;
@@ -1133,6 +1140,16 @@ function mobileExportView(x) {
    (a worker line carries under 1 MB), stored with Cindy once (deposit_media), and the one before it let go. One at a
    time per task. The phone then reads /media/<hash><ext> through Cindy's own page bridge. */
 const mobileDeposits = new Map();
+/** Let go of samples stored with Cindy → how many were asked for. */
+async function releaseMedia(hashes) {
+  let n = 0;
+  for (const hash of Array.isArray(hashes) ? hashes : []) {
+    if (!/^[A-Za-z0-9]{8,128}$/.test(String(hash))) continue;
+    n++;
+    try { await cindy.send({ type: 'cindy-request', kind: 'release_media', hash }); } catch (e) { logProblem('RELEASE_FAILED', 'phone preview'); }
+  }
+  return n;
+}
 function depositPreview(session, st) {
   if (mobileDeposits.has(session)) return mobileDeposits.get(session);
   const run = (async () => {
@@ -1142,10 +1159,13 @@ function depositPreview(session, st) {
       parts.push(c.data); offset = c.next;
     }
     const r = await cindy.send({ type: 'cindy-request', kind: 'deposit_media', data: parts.join(''), label: 'MontClip mobile preview' });
-    if (!r || !r.ok || !r.hash) { logProblem('DEPOSIT_FAILED', (r && (r.errorCode || r.message)) || 'no answer'); return { ...st, status: 'failed', code: 'DEPOSIT_FAILED' }; }
+    if (!r || !r.ok || !r.hash) { logProblem('DEPOSIT_FAILED', String((r && r.errorCode) || 'no answer').slice(0, 40)); return { ...st, status: 'failed', code: 'DEPOSIT_FAILED' }; }
     const ext = /^\.?[a-z0-9]{1,8}$/i.test(String(r.ext || '')) ? '.' + String(r.ext).replace(/^\./, '').toLowerCase() : '.mp4';
-    const kept = await node('montclip/mobile-preview-kept', { session, job: st.job, hash: String(r.hash), ext });
-    if (kept.release) try { await cindy.send({ type: 'cindy-request', kind: 'release_media', hash: kept.release }); } catch (e) { /* its quota is given back at the next one */ }
+    let kept;
+    // switched off, or the task moved on, while it was being stored: it is not kept
+    try { kept = await node('montclip/mobile-preview-kept', { session, job: st.job, hash: String(r.hash), ext }); }
+    catch (e) { await releaseMedia([String(r.hash)]); throw e; }
+    await releaseMedia(kept.release ? [kept.release] : []);
     return { ...st, status: 'ready', media: { hash: String(r.hash), ext } };
   })().finally(() => mobileDeposits.delete(session));
   mobileDeposits.set(session, run);
@@ -1159,7 +1179,7 @@ function mobilePreviewView(st) {
   return o;
 }
 const MOBILE_REQUESTS = {
-  hello: () => node('montclip/mobile-projects'),
+  hello: async () => { const { release, ...list } = await node('montclip/mobile-projects'); await releaseMedia(release); return list; },
   open: (m) => node('montclip/mobile-open', { session: mobileTask(m) }),
   cut: (m) => node('montclip/mobile-cut', { session: mobileTask(m), expectedProject: String(m.project || ''), from: Number(m.from), to: Number(m.to),
     baseRevision: m.baseRevision, key: m.requestId }),
@@ -1180,7 +1200,7 @@ const MOBILE_REQUESTS = {
 /** What a failed phone request says: a code and a plain sentence. */
 function mobileError(type, err) {
   const code = (err && typeof err.code === 'string' && err.code) || 'FAILED';
-  logProblem(code, err && err.message);
+  logProblem(code, 'phone request ' + String(type).slice(0, 20)); // never the error's own words: they may name a file
   if (code === 'DATA_DIR_IN_USE') return { ok: false, code, message: String(err.message) };
   if (Object.hasOwn(MOBILE_TEXT, code) && MOBILE_TEXT[code]) return { ok: false, code, message: MOBILE_TEXT[code] };
   if (type === 'export-start' || type === 'preview-start') return { ok: false, code, message: plainFailure({ phase: 'failed', stage: 'start', code, reason: err && err.message }).error };
