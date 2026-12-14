@@ -1,1 +1,154 @@
+"use strict";
+// The phone editor's channel (#125): main.js against a fake Cindy host. What a phone page can ask, what it is told,
+// and what it is never told. Not a check on a real phone or a real Cindy window.
+const test = require("node:test"), assert = require("node:assert/strict");
+const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+const ROOT = path.resolve(__dirname, "..");
+const MAIN = fs.readFileSync(path.join(ROOT, "main.js"), "utf8");
+const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "ghost.json"), "utf8"));
+const PAGE = ["panel.html", "panel.css", "panel.js", "panel-model.js"].map((f) => [f, fs.readFileSync(path.join(ROOT, "mobile", f), "utf8")]);
 
+function host(methods) {
+  const calls = [], sent = [], channels = new Map();
+  const cindy = {
+    onHostMessage() {},
+    send: async (m) => { sent.push(m); return m.kind === "deposit_media" ? { ok: true, hash: "abcdef0123456789", ext: ".mp4", bytes: 6, url: "cindy-media://blobs/abcdef0123456789.mp4" } : { ok: true, released: true }; },
+    node: { async request(r) {
+      calls.push({ method: r.method, params: r.params });
+      const fn = methods[r.method];
+      if (!fn) return { ok: false, errorCode: "NO_SUCH_METHOD", message: r.method };
+      try { return { ok: true, result: await fn(r.params) }; }
+      catch (e) { return { ok: false, errorCode: e.code || "FAILED", message: e.message }; }
+    } },
+  };
+  class BC { constructor(name) { this.name = name; this.out = []; channels.set(name, this); } postMessage(m) { this.out.push(m); } }
+  vm.runInNewContext(MAIN, { cindy, BroadcastChannel: BC, console: { warn() {}, log() {}, error() {} },
+    setTimeout: (fn, ms, ...a) => setTimeout(fn, Math.min(ms, 2), ...a), clearTimeout, setInterval, clearInterval, Date, Promise, JSON, Math, URL, Object, Map, Number, String });
+  const phone = channels.get("montclip-mobile");
+  let n = 0;
+  const ask = async (type, body, id) => {
+    const requestId = id || "req-" + String(++n).padStart(8, "0");
+    const before = phone.out.length;
+    await phone.onmessage({ data: Object.assign({ requestId, type }, body) });
+    return phone.out.slice(before);
+  };
+  return { ask, calls, sent, channels, phone };
+}
+
+test("the manifest gives the phone one channel of its own and a page that exists", () => {
+  assert.deepEqual(manifest.mobile, { channels: ["montclip-mobile"], panel: "mobile/panel.html" });
+  assert.ok(manifest.panel && manifest.panel.html, "Cindy's phone app opens a plugin's panel only when the desktop panel is declared too");
+  assert.deepEqual(manifest.cindy, { media: ["deposit"] });
+  assert.ok(fs.existsSync(path.join(ROOT, manifest.mobile.panel)));
+  const build = fs.readFileSync(path.join(ROOT, "build.cjs"), "utf8");
+  assert.match(build, /"mobile"\]/); assert.match(build, /"mobile\.cjs"/);
+});
+
+test("the phone page uses only its own channel, the page bridge's fetch and files beside it", () => {
+  const all = PAGE.map(([, s]) => s).join("\n");
+  assert.deepEqual([...all.matchAll(/new BroadcastChannel\(([^)]*)\)/g)].map((m) => m[1]), ['"montclip-mobile"']);
+  assert.doesNotMatch(all, /https?:\/\/|wss?:\/\/|127\.0\.0\.1|localhost|localStorage|indexedDB|XMLHttpRequest|WebSocket|document\.cookie|\beval\(/);
+  const js = PAGE.find(([f]) => f === "panel.js")[1];
+  // the two things it fetches: the app's own wake call, and the media address the computer answered with
+  assert.deepEqual([...js.matchAll(/\bfetch\(([^)]*)\)/g)].map((m) => m[1]), ["p.src", '"/wake"']);
+  const html = PAGE.find(([f]) => f === "panel.html")[1];
+  for (const m of html.matchAll(/(?:src|href)="([^"]+)"/g)) assert.ok(fs.existsSync(path.join(ROOT, "mobile", m[1])), m[1]);
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)/, "no inline script");
+});
+
+test("every request the page sends is one the computer knows, and nothing else is", async () => {
+  const js = PAGE.find(([f]) => f === "panel.js")[1];
+  const asked = [...new Set([...js.matchAll(/\bask\("([a-z-]+)"/g)].map((m) => m[1]))].sort();
+  asked.push(...[...js.matchAll(/change\("([a-z-]+)"/g)].map((m) => m[1]));
+  const known = ["hello", "open", "cut", "undo", "redo", "seek", "preview-start", "preview-status", "export-start", "export-status", "export-cancel"];
+  assert.deepEqual([...new Set(asked)].sort(), [...known].sort());
+  const h = host({});
+  for (const type of ["editor", "token", "call", "montclip/call", "__proto__", "constructor", "toString", ""]) {
+    const [a] = await h.ask(type, { session: "task-1" });
+    assert.equal(a.ok, false, type); assert.equal(a.code, "BAD_REQUEST", type);
+  }
+  assert.equal(h.calls.length, 0, "an unknown request reaches no worker method");
+  assert.equal((await h.ask("hello", {}, "short")).length, 0, "a request without a proper id is not answered");
+});
+
+test("a request is answered once and a repeat is answered again without running again", async () => {
+  let cuts = 0;
+  const h = host({ "montclip/mobile-cut": async (p) => { cuts++; return { session: p.session, project: "p_1", revision: 4, cut: { from: p.from, to: p.to } }; } });
+  const body = { session: "task-1", project: "p_1", from: 1, to: 3, baseRevision: 3 };
+  const [a] = await h.ask("cut", body, "cut-00000001");
+  assert.equal(a.ok, true); assert.equal(a.requestId, "cut-00000001"); assert.equal(a.answer, true); assert.equal(a.revision, 4);
+  const [b] = await h.ask("cut", body, "cut-00000001");
+  assert.deepEqual(b, a); assert.equal(cuts, 1);
+  const sentToWorker = h.calls.find((c) => c.method === "montclip/mobile-cut").params;
+  assert.deepEqual(Object.keys(sentToWorker).sort(), ["baseRevision", "expectedProject", "from", "key", "session", "to"]);
+  assert.equal(sentToWorker.key, "cut-00000001", "the request's id is the engine's idempotency key");
+});
+
+test("the phone is never handed the editor's address or its token, whatever it asks", async () => {
+  const h = host({
+    "montclip/mobile-projects": async () => ({ projects: [{ task: "task-1", name: "演示", active: true }], ffmpeg: true }),
+    "montclip/start": async () => ({ url: "http://127.0.0.1:53999/?token=SECRET-TOKEN", token: "SECRET-TOKEN", port: 53999 }),
+    "montclip/editor-ticket": async () => ({ ticket: "SECRET-TICKET" }),
+  });
+  await h.ask("hello", {});
+  for (const type of ["editor", "panel", "ticket", "start"]) await h.ask(type, { session: "task-1" });
+  const text = JSON.stringify(h.phone.out.map((a) => Object.assign({}, a, { type: undefined })));   // an answer repeats the asked type
+  assert.doesNotMatch(text, /SECRET|53999|127\.0\.0\.1|token|ticket/i);
+  assert.deepEqual(h.calls.map((c) => c.method), ["montclip/mobile-projects"]);
+  // and what the desktop pages are told on their own channel never goes out on the phone's
+  const desk = h.channels.get("montclip");
+  assert.ok(desk && desk !== h.phone);
+});
+
+test("a failure reaches the phone as a code and a plain sentence, not as the error", async () => {
+  const h = host({
+    "montclip/mobile-open": async () => { throw Object.assign(new Error("ENOENT: C:\\Users\\streamer\\MontClip-Cindy\\projects\\p_9\\project.json"), { code: "NO_SUCH_TASK" }); },
+    "montclip/mobile-undo": async () => { throw Object.assign(new Error("at Object.<anonymous> (C:\\x\\worker.cjs:1:1)"), { code: "SOMETHING_NEW" }); },
+    "montclip/mobile-export-status": async () => ({ job: "x_1", status: "failed", progress: 0.4, code: "EXPORT_ELEVATED_CINDY", error: "refused: C:\\Program Files\\Cindy", files: [] }),
+  });
+  const [a] = await h.ask("open", { session: "task-1" });
+  assert.equal(a.ok, false); assert.equal(a.code, "NO_SUCH_TASK"); assert.match(a.message, /项目找不到了/);
+  const [b] = await h.ask("undo", { session: "task-1", project: "p_1" });
+  assert.equal(b.code, "SOMETHING_NEW"); assert.match(b.message, /这一步没有做成/);
+  const [c] = await h.ask("export-status", { session: "task-1" });
+  assert.equal(c.ok, true); assert.equal(c.status, "failed"); assert.equal(c.code, "EXPORT_ELEVATED_CINDY");
+  assert.ok(c.message && /[\u4e00-\u9fff]/.test(c.message));
+  assert.doesNotMatch(JSON.stringify([a, b, c]), /C:\\|Users|worker\.cjs|ENOENT|Program Files/);
+  const [d] = await h.ask("open", { session: "../../etc" });
+  assert.equal(d.code, "NO_SUCH_TASK");
+  assert.equal(h.calls.filter((x) => x.method === "montclip/mobile-open").length, 1, "a task id that is not an id reaches no worker method");
+});
+
+test("a finished sample is stored with Cindy once and the phone gets its media address", async () => {
+  let kept = null, statusCalls = 0;
+  const h = host({
+    "montclip/mobile-preview-status": async () => { statusCalls++; return kept ? { job: "x_2", start: 0, end: 12, revision: 3, status: "ready", media: kept } : { job: "x_2", start: 0, end: 12, revision: 3, status: "made", bytes: 6 }; },
+    "montclip/mobile-preview-chunk": async (p) => (p.offset === 0 ? { data: "QUJD", next: 3, bytes: 6 } : { data: "REVG", next: null, bytes: 6 }),
+    "montclip/mobile-preview-kept": async (p) => { kept = { hash: p.hash, ext: p.ext }; return { release: "0ldhash00000000" }; },
+  });
+  const [a] = await h.ask("preview-status", { session: "task-1" });
+  assert.equal(a.ok, true); assert.equal(a.status, "ready"); assert.equal(a.src, "/media/abcdef0123456789.mp4");
+  assert.equal(a.start, 0); assert.equal(a.end, 12); assert.equal(a.revision, 3);
+  const deposits = h.sent.filter((m) => m.kind === "deposit_media");
+  assert.equal(deposits.length, 1); assert.equal(deposits[0].data, "QUJDREVG");
+  assert.deepEqual(h.sent.filter((m) => m.kind === "release_media").map((m) => m.hash), ["0ldhash00000000"]);
+  assert.equal(JSON.stringify(h.calls.filter((c) => c.method === "montclip/mobile-preview-chunk").map((c) => c.params)), JSON.stringify([{ session: "task-1", offset: 0 }, { session: "task-1", offset: 3 }]));
+  const [b] = await h.ask("preview-status", { session: "task-1" });
+  assert.equal(b.src, a.src);
+  assert.equal(h.sent.filter((m) => m.kind === "deposit_media").length, 1, "asked again, it is not stored again");
+});
+
+test("export from the phone: a preset from the list, progress, and file names only", async () => {
+  const h = host({
+    "montclip/mobile-export-start": async (p) => ({ job: "x_3", status: "running", progress: 0, files: [], preset: p.preset }),
+    "montclip/mobile-export-status": async () => ({ job: "x_3", status: "done", progress: 1, files: ["演示-1080p.mp4"] }),
+    "montclip/mobile-export-cancel": async () => ({ job: "x_3", cancelling: true }),
+  });
+  const [a] = await h.ask("export-start", { session: "task-1", project: "p_1", preset: "youtube", folder: "C:\\Users\\streamer\\Desktop", args: ["-f"] });
+  assert.equal(a.ok, true); assert.equal(a.status, "running"); assert.equal(a.job, "x_3");
+  assert.deepEqual(Object.keys(h.calls[0].params).sort(), ["expectedProject", "preset", "session"], "only a task, its project and a preset go to the worker");
+  const [b] = await h.ask("export-status", { session: "task-1" });
+  assert.equal(b.status, "done"); assert.deepEqual(b.files, ["演示-1080p.mp4"]);
+  const [c] = await h.ask("export-cancel", { session: "task-1" });
+  assert.equal(c.ok, true);
+});
