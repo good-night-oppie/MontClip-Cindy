@@ -46,7 +46,7 @@ const FIXTURE = (mode) => `
       if (C.exportAt == null) return { status: "none" };
       if (C.cancelled) return { job: "x_e", status: "cancelled", progress: C.exportAt, files: [] };
       if (!C.hold) C.exportAt = Math.min(1, C.exportAt + 0.5);
-      return C.exportAt >= 1 ? { job: "x_e", status: "done", progress: 1, files: ["合成演示-1080p.mp4"] } : { job: "x_e", status: "running", progress: C.exportAt, files: [] };
+      return C.exportAt >= 1 ? { job: "x_e", status: "done", progress: 1, files: 1 } : { job: "x_e", status: "running", progress: C.exportAt, files: [] };
     },
     "export-cancel": () => { C.cancelled = true; return { job: "x_e", cancelling: true }; },
   };
@@ -183,7 +183,7 @@ test("phone page at 320 px: list, open, touch seek, play the sample, cut, undo, 
   assert.equal(o.undoDisabled, true); assert.equal(o.redoDisabled, false);
   assert.match(o.exportStart, /电脑正在导出… 0%/); assert.equal(o.preset, "web"); assert.equal(o.cancelShown, true);
   assert.equal(o.exportAsked, 1, "a second tap while it runs does not start another export");
-  assert.match(o.exportDone, /导出好了：合成演示-1080p\.mp4/);
+  assert.match(o.exportDone, /导出好了：1 个文件/);
   assert.equal(o.idShape, true); assert.equal(o.uniqueIds, o.ids - 1, "only the lost request was repeated");
   assert.equal(o.backToList, true); assert.equal(o.draftAfterBack, null);
 });
