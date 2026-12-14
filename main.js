@@ -1128,8 +1128,11 @@ const mobileTask = (m) => { if (typeof m.session !== 'string' || !/^[A-Za-z0-9_-
 /** A job that ended without its file, in the export card's own plain words. */
 function mobileFailure(code, reason, stage, progress) {
   logProblem(code || 'EXPORT_FAILED', 'phone request'); // the code only: the engine's own words may name a file
-  return plainFailure({ phase: 'failed', stage, code, reason, progress }).error;
+  return plainFailure({ phase: 'failed', stage, code, reason: mobileReason(code, reason), progress }).error;
 }
+/* plainFailure reads the engine's words only to tell which written sentence fits — except for EXPORT_AUDIO_FAILED,
+   where it would say them: the phone gets the written sentence there too. */
+const mobileReason = (code, reason) => (code === 'EXPORT_AUDIO_FAILED' ? '' : reason);
 function mobileExportView(x) {
   const o = { job: x.job || null, status: x.status, progress: Math.round((x.progress || 0) * 100) / 100, files: Number(x.files) || 0, already: x.already === true };
   if (x.status === 'failed') Object.assign(o, { code: x.code || 'EXPORT_FAILED', message: mobileFailure(x.code, x.error, 'job', x.progress) });
@@ -1203,7 +1206,7 @@ function mobileError(type, err) {
   logProblem(code, 'phone request ' + String(type).slice(0, 20)); // never the error's own words: they may name a file
   if (code === 'DATA_DIR_IN_USE') return { ok: false, code, message: String(err.message) };
   if (Object.hasOwn(MOBILE_TEXT, code) && MOBILE_TEXT[code]) return { ok: false, code, message: MOBILE_TEXT[code] };
-  if (type === 'export-start' || type === 'preview-start') return { ok: false, code, message: plainFailure({ phase: 'failed', stage: 'start', code, reason: err && err.message }).error };
+  if (type === 'export-start' || type === 'preview-start') return { ok: false, code, message: plainFailure({ phase: 'failed', stage: 'start', code, reason: mobileReason(code, err && err.message) }).error };
   return { ok: false, code, message: MOBILE_TEXT.OTHER };
 }
 const mobileAnswered = new Map();
