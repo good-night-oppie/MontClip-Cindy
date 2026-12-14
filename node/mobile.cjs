@@ -205,6 +205,18 @@ function createMobileStore({ file }) {
       }
       return [...new Set(gone)];
     },
+    /** Earliest expiry timestamp (ms) among currently stored previews, or null when none exist. */
+    nextExpiryAt() {
+      const j = read();
+      let earliest = null;
+      for (const v of Object.values(j.previews)) {
+        const ageBase = v && (Number.isFinite(v.storedAt) ? v.storedAt : v.createdAt);
+        if (!Number.isFinite(ageBase)) continue;
+        const exp = ageBase + PREVIEW_TTL_MS;
+        if (earliest === null || exp < earliest) earliest = exp;
+      }
+      return earliest;
+    },
     /** Persistent retry queue of deposited media hashes awaiting confirmed release_media(ok:true). */
     pendingReleases() { return read().pendingReleases; },
     /** Record media hashes that still need release_media (e.g. replaced hash or rejected late deposit). */
