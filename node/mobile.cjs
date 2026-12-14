@@ -189,10 +189,17 @@ function createMobileStore({ file }) {
     },
     get(kind, session) { const v = read()[kind][session]; return v && typeof v === "object" ? v : null; },
     set(kind, session, value) {
-      const j = read();
+      const j = read(), evicted = [];
       if (value == null) delete j[kind][session]; else j[kind][session] = value;
-      for (const k of Object.keys(j[kind]).slice(0, -100)) delete j[kind][k];
+      for (const k of Object.keys(j[kind]).slice(0, -100)) {
+        if (kind === "previews") {
+          const v = j[kind][k];
+          if (v && v.media && v.media.hash) evicted.push(v.media.hash);
+        }
+        delete j[kind][k];
+      }
       write(j);
+      return [...new Set(evicted)];
     },
   };
 }
