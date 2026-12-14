@@ -39,6 +39,8 @@ test("the manifest gives the phone one channel of its own and a page that exists
   assert.deepEqual(manifest.mobile, { channels: ["montclip-mobile"], panel: "mobile/panel.html" });
   assert.ok(manifest.panel && manifest.panel.html, "Cindy's phone app opens a plugin's panel only when the desktop panel is declared too");
   assert.deepEqual(manifest.cindy, { media: ["deposit"] });
+  assert.equal(manifest.settingsHtml, "settings.html"); assert.ok(fs.existsSync(path.join(ROOT, "settings.html")));
+  assert.match(fs.readFileSync(path.join(ROOT, "settings.js"), "utf8"), /new BroadcastChannel\('montclip'\)/, "the switch speaks on the desktop channel, which the phone is not given");
   assert.ok(fs.existsSync(path.join(ROOT, manifest.mobile.panel)));
   const build = fs.readFileSync(path.join(ROOT, "build.cjs"), "utf8");
   assert.match(build, /"mobile"\]/); assert.match(build, /"mobile\.cjs"/);
@@ -63,7 +65,7 @@ test("every request the page sends is one the computer knows, and nothing else i
   const known = ["hello", "open", "cut", "undo", "redo", "seek", "preview-start", "preview-status", "export-start", "export-status", "export-cancel"];
   assert.deepEqual([...new Set(asked)].sort(), [...known].sort());
   const h = host({});
-  for (const type of ["editor", "token", "call", "montclip/call", "__proto__", "constructor", "toString", ""]) {
+  for (const type of ["editor", "token", "call", "montclip/call", "mobile-preview-setting", "__proto__", "constructor", "toString", ""]) {
     const [a] = await h.ask(type, { session: "task-1" });
     assert.equal(a.ok, false, type); assert.equal(a.code, "BAD_REQUEST", type);
   }
@@ -82,6 +84,28 @@ test("a request is answered once and a repeat is answered again without running 
   const sentToWorker = h.calls.find((c) => c.method === "montclip/mobile-cut").params;
   assert.deepEqual(Object.keys(sentToWorker).sort(), ["baseRevision", "expectedProject", "from", "key", "session", "to"]);
   assert.equal(sentToWorker.key, "cut-00000001", "the request's id is the engine's idempotency key");
+});
+
+test("the preview switch is the computer's: on the desktop channel only, and turning it off lets the stored samples go", async () => {
+  let on = false;
+  const h = host({
+    "montclip/mobile-preview-setting": async (p) => { if (typeof p.on !== "boolean") return { on, release: [] }; on = p.on; return { on, release: on ? [] : ["aaaaaaaa1111", "bbbbbbbb2222", "../not-a-hash"] }; },
+    "montclip/mobile-projects": async () => ({ projects: [], ffmpeg: true, preview: on, release: ["cccccccc3333"] }),
+    "montclip/mobile-preview-start": async () => { throw Object.assign(new Error("the phone preview is off"), { code: "PREVIEW_OFF" }); },
+  });
+  const desk = h.channels.get("montclip");
+  const deskAsk = async (body) => { const before = desk.out.length; await desk.onmessage({ data: Object.assign({ reqId: "set-" + Math.random().toString(36).slice(2), type: "mobile-preview-setting" }, body) }); return desk.out.slice(before)[0]; };
+  assert.equal((await deskAsk({})).on, false);
+  assert.equal((await deskAsk({ on: true })).on, true);
+  const off = await deskAsk({ on: false });
+  assert.equal(off.on, false); assert.equal(off.released, 2);
+  assert.deepEqual(h.sent.filter((m) => m.kind === "release_media").map((m) => m.hash), ["aaaaaaaa1111", "bbbbbbbb2222"]);
+  const [hello] = await h.ask("hello", {});
+  assert.equal(hello.preview, false); assert.equal("release" in hello, false, "the phone is not told what was let go");
+  assert.deepEqual(h.sent.filter((m) => m.kind === "release_media").map((m) => m.hash).slice(2), ["cccccccc3333"], "a deleted task's sample is let go");
+  const [a] = await h.ask("preview-start", { session: "task-1", project: "p_1", start: 0 });
+  assert.equal(a.ok, false); assert.equal(a.code, "PREVIEW_OFF"); assert.match(a.message, /电脑/);
+  assert.equal(h.sent.filter((m) => m.kind === "deposit_media").length, 0);
 });
 
 test("the phone is never handed the editor's address or its token, whatever it asks", async () => {
@@ -138,17 +162,17 @@ test("a finished sample is stored with Cindy once and the phone gets its media a
   assert.equal(h.sent.filter((m) => m.kind === "deposit_media").length, 1, "asked again, it is not stored again");
 });
 
-test("export from the phone: a preset from the list, progress, and file names only", async () => {
+test("export from the phone: a preset from the list, progress, and a file count only", async () => {
   const h = host({
     "montclip/mobile-export-start": async (p) => ({ job: "x_3", status: "running", progress: 0, files: [], preset: p.preset }),
-    "montclip/mobile-export-status": async () => ({ job: "x_3", status: "done", progress: 1, files: ["演示-1080p.mp4"] }),
+    "montclip/mobile-export-status": async () => ({ job: "x_3", status: "done", progress: 1, files: 1 }),
     "montclip/mobile-export-cancel": async () => ({ job: "x_3", cancelling: true }),
   });
   const [a] = await h.ask("export-start", { session: "task-1", project: "p_1", preset: "youtube", folder: "C:\\Users\\streamer\\Desktop", args: ["-f"] });
   assert.equal(a.ok, true); assert.equal(a.status, "running"); assert.equal(a.job, "x_3");
   assert.deepEqual(Object.keys(h.calls[0].params).sort(), ["expectedProject", "preset", "session"], "only a task, its project and a preset go to the worker");
   const [b] = await h.ask("export-status", { session: "task-1" });
-  assert.equal(b.status, "done"); assert.deepEqual(b.files, ["演示-1080p.mp4"]);
+  assert.equal(b.status, "done"); assert.equal(b.files, 1);
   const [c] = await h.ask("export-cancel", { session: "task-1" });
   assert.equal(c.ok, true);
 });
