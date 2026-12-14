@@ -154,3 +154,55 @@ test("page model: clock, zoom, touch position, marks and the sample", () => {
   assert.ok(M.ticks(view).length >= 3 && M.ticks(view).length <= 8);
   assert.equal(M.projectMeta({ clips: 3, duration: 12, modified: "2026-12-14T08:23:11.000Z" }), "3 段 · 0:12 · 12-14 08:23");
 });
+
+test("createMobileStore.set returns evicted preview hashes when exceeding 100 entries (no silent leak)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "montclip-mobile-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = mobile.createMobileStore({ file: path.join(dir, "mobile-100.json") });
+  for (let i = 1; i <= 100; i++) {
+    const ev = store.set("previews", `task-${i}`, {
+      job: `j_${i}`, project: `p_${i}`,
+      media: { hash: `hash${String(i).padStart(8, "0")}`, ext: ".mp4", job: `j_${i}` },
+    });
+    assert.deepEqual(ev, []);
+  }
+  const ev101 = store.set("previews", "task-101", {
+    job: "j_101", project: "p_101",
+    media: { hash: "hash00000101", ext: ".mp4", job: "j_101" },
+  });
+  assert.deepEqual(ev101, ["hash00000001"], "101st preview evicts task-1 and returns its deposited hash for release_media");
+  const ev102 = store.set("previews", "task-102", {
+    job: "j_102", project: "p_102",
+    media: { hash: "hash00000102", ext: ".mp4", job: "j_102" },
+  });
+  assert.deepEqual(ev102, ["hash00000002"], "102nd preview evicts task-2 and returns its deposited hash for release_media");
+  assert.equal(store.get("previews", "task-1"), null);
+  assert.equal(store.get("previews", "task-2"), null);
+  assert.equal(store.get("previews", "task-102").media.hash, "hash00000102");
+});
+
+test("engine reserveExportPaths never overwrites an existing export and produces _1 / _2 suffixes", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "montclip-mobile-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const src = fs.readFileSync(path.join(__dirname, "..", "engine", "server", "server.js"), "utf8");
+  const m = src.match(/function reserveExportPaths\([\s\S]*?\n\}/);
+  assert.ok(m, "reserveExportPaths exists in engine/server/server.js");
+  const reserveExportPaths = new Function("fs", "path", `${m[0]}; return reserveExportPaths;`)(fs, path);
+
+  const r0 = reserveExportPaths(dir, "demo_export", ".mp4");
+  assert.equal(path.basename(r0.outPath), "demo_export.mp4");
+  fs.writeFileSync(r0.outPath, "first-export-bytes");
+  fs.rmSync(r0.partPath, { force: true });
+
+  const r1 = reserveExportPaths(dir, "demo_export", ".mp4");
+  assert.equal(path.basename(r1.outPath), "demo_export_1.mp4", "second export of same name gets _1 suffix");
+  fs.writeFileSync(r1.outPath, "second-export-bytes");
+  fs.rmSync(r1.partPath, { force: true });
+
+  const r2 = reserveExportPaths(dir, "demo_export", ".mp4");
+  assert.equal(path.basename(r2.outPath), "demo_export_2.mp4", "third export of same name gets _2 suffix");
+  fs.rmSync(r2.partPath, { force: true });
+
+  assert.equal(fs.readFileSync(r0.outPath, "utf8"), "first-export-bytes", "first export file is untouched");
+  assert.equal(fs.readFileSync(r1.outPath, "utf8"), "second-export-bytes", "second export file is untouched");
+});
