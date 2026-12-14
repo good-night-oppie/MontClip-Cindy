@@ -17,6 +17,7 @@ const { spawn, spawnSync } = require("node:child_process");
 const { fillWindowsEnv, newToken, createBinder, createEditorTrace, flatten, ffmpegSpec, installFfmpeg, unpackCode, zipUnpackedBytes, freeBytes, spaceNeeded,
   exportFiles, deliverFiles, openFolder, rememberFolder, folderOfJob, aboutMbFrom, asrModelMb, fileHostFrom, externalFfmpegSettings,
   h264Export, ffmpegVersionFrom, maskHome } = require("./lib.cjs");
+const mobile = require("./mobile.cjs");
 const { planAsr, installAsr, placesOk, cleanupStaging } = require("./asr-install.cjs");
 const { installAudition } = require("./audition.cjs");
 const asrRuntime = () => JSON.parse(fs.readFileSync(path.join(__dirname, "asr-runtime.json"), "utf8"));
@@ -474,10 +475,172 @@ const METHODS = {
   /* #56: why no editor is bound to this task, as far as the worker can see — whether its page ever asked for a
      ticket. Whether the page then traded it is the engine's to know; it does not say yet. */
   async "montclip/editor-trace"(p) { return editorTrace.why(String(p.session || "")); },
+
+  /* The phone editor (MontClip-Cindy#125, ADR-006). The logic page hands these on from the 'montclip-mobile' channel.
+     A request names a task that already has a project (dispatch checks it and never makes one), times on the
+     timeline, and nothing else: no path, no project id it can choose, no tool name. Every change goes through the
+     engine's own actions — montclip_patch_project (extract), versions, the export queue. */
+  async "montclip/mobile-projects"() {
+    await start();
+    const list = (await api("GET", "/api/projects")).body || {};
+    const taskOf = {};
+    for (const [session, id] of Object.entries(binder.map())) taskOf[id] = session;
+    const projects = (list.projects || []).filter((x) => taskOf[x.id]).map((x) => ({ task: taskOf[x.id], name: String(x.name || "").slice(0, 60),
+      active: !!x.active, modified: x.modified || null, duration: x.duration ?? null, clips: x.clips ?? null }))
+      .sort((a, b) => Number(b.active) - Number(a.active) || String(b.modified || "").localeCompare(String(a.modified || ""))).slice(0, 60);
+    return { projects, ffmpeg: started.ffmpeg };
+  },
+  async "montclip/mobile-open"(p) { return mobileView(p); },
+  /* Cut from→to out of the timeline and close the gap. A version is saved first — no cut without a way back — and the
+     cut is the engine's extract, with the revision the phone read and the request's own id as the idempotency key. */
+  async "montclip/mobile-cut"(p) {
+    if (typeof p.key !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(p.key)) throw Object.assign(new Error("a cut needs its request id"), { code: "BAD_REQUEST" });
+    const range = mobile.checkCut(await readDoc(), p.from, p.to, p.baseRevision);
+    const saved = await api("POST", "/api/versions", { action: "save", name: "手机剪切前", note: "MontClip mobile: before cutting " + range.from + "s–" + range.to + "s" });
+    const version = saved.status === 200 && saved.body && saved.body.version ? saved.body.version.v : null;
+    if (version == null) throw Object.assign(new Error("no version could be saved, so nothing was cut"), { code: "NO_CHECKPOINT" });
+    let receipt;
+    try {
+      const out = await started.callTool("montclip_patch_project", { ops: [{ op: "extract", from: range.from, to: range.to }], baseRevision: p.baseRevision, idempotencyKey: p.key },
+        { session: p.session, project: p.project });
+      receipt = JSON.parse(flatten(out, path.join(DATA, "frames")).text);
+      if (!receipt || receipt.ok !== true || !Number.isFinite(receipt.revision)) throw new Error("the cut was not confirmed");
+    } catch (e) {
+      // nothing was cut: the version saved for it is not kept
+      try { await api("POST", "/api/versions", { action: "delete", version }); } catch { }
+      let code = "CUT_REFUSED";
+      try { const j = JSON.parse(e.message); if (j && typeof j.code === "string") code = j.code === "CONFLICT" || j.code === "INVALID_BASE_REVISION" ? "STALE" : j.code; } catch { }
+      throw Object.assign(new Error("the engine refused the cut"), { code });
+    }
+    if (!receipt.replayed) mobileStore.cut(p.project, { version, revision: receipt.revision });
+    note({ event: "mobile-cut", revision: receipt.revision });
+    return { cut: range, ...(await mobileView(p)) };
+  },
+  /* Undo / redo. With this task's editor open on the computer it is the editor's own stack (one stack for everyone,
+     as montclip_undo). Without it: the version saved before the phone's cut is restored — only while the project is
+     still at the revision that cut left it at; the engine keeps what was there as a version, which is the way back. */
+  async "montclip/mobile-undo"(p) {
+    const kind = p.redo === true ? "redo" : "undo", other = kind === "undo" ? "redo" : "undo";
+    const r = await api("POST", "/api/ui/command", { cmd: kind, session: p.session, project: p.project });
+    if (r.status === 200) {
+      mobileStore.forget(p.project);
+      note({ event: "mobile-" + kind, via: "editor" });
+      return { via: "editor", ...(await mobileView(p)) };
+    }
+    if (!(r.body && r.body.code === "NO_EDITOR")) throw Object.assign(new Error("the editor did not " + kind), { code: "EDITOR_REFUSED" });
+    const step = mobileStore.top(kind, p.project);
+    if (!step) throw Object.assign(new Error("nothing to " + kind), { code: kind === "undo" ? "NOTHING_TO_UNDO" : "NOTHING_TO_REDO" });
+    const doc = await readDoc();
+    if ((doc.revision || 0) !== step.revision) {
+      mobileStore.forget(p.project);
+      throw Object.assign(new Error("the project changed after the phone's cut"), { code: "CHANGED_SINCE" });
+    }
+    const back = await api("POST", "/api/versions", { action: "restore", version: step.version });
+    if (back.status !== 200 || !back.body || !back.body.saved) throw Object.assign(new Error("the version could not be restored"), { code: "RESTORE_FAILED" });
+    const after = await readDoc();
+    mobileStore.move(kind, other, p.project, { version: back.body.saved.v, revision: after.revision || 0 });
+    note({ event: "mobile-" + kind, via: "version" });
+    return { via: "version", ...(await mobileView(p, after)) };
+  },
+  /* Move the open editor's playhead too (nothing to move when it is closed: the phone keeps its own playhead). */
+  async "montclip/mobile-seek"(p) {
+    if (!(Number.isFinite(+p.t) && +p.t >= 0)) throw Object.assign(new Error("seek needs t"), { code: "BAD_REQUEST" });
+    const r = await api("POST", "/api/ui/command", { cmd: "seek", t: +p.t, session: p.session, project: binder.map()[p.session] });
+    return { synced: r.status === 200 };
+  },
+  /* A quick sample of up to 30 s from `start` (the engine's own preview export), for the phone to play. */
+  async "montclip/mobile-preview-start"(p) {
+    const doc = await readDoc(), w = mobile.previewWindow(doc, p.start);
+    const where = (await editorOpen(p)) ? "tab" : "headless";
+    const r = await api("POST", "/api/export/request", { project: p.project, session: p.session, range: w, preview: true, where });
+    if (r.status !== 200 || !r.body || !r.body.id) throw Object.assign(new Error((r.body && r.body.error) || "the sample was refused"), { code: (r.body && r.body.code) || "EXPORT_REFUSED" });
+    const kept = mobileStore.get("previews", p.session);
+    mobileStore.set("previews", p.session, { job: r.body.id, project: p.project, start: w.start, end: w.end, revision: doc.revision || 0, media: (kept && kept.media) || null });
+    return { job: r.body.id, start: w.start, end: w.end, status: "running", progress: 0, via: r.body.via };
+  },
+  async "montclip/mobile-preview-status"(p) {
+    const rec = mobileStore.get("previews", p.session);
+    if (!rec) return { status: "none" };
+    const base = { job: rec.job, start: rec.start, end: rec.end, revision: rec.revision };
+    if (rec.media && rec.media.job === rec.job) return { ...base, status: "ready", media: { hash: rec.media.hash, ext: rec.media.ext } };
+    let job;
+    try { job = await exportJob(rec.job, p.session); }
+    catch (e) { if (e.code !== "NO_JOB") throw e; return { ...base, status: "gone" }; }
+    if (job.status === "pending" || job.status === "running") return { ...base, status: "running", progress: job.progress || 0 };
+    if (job.status !== "done") return { ...base, status: job.status === "cancelled" ? "cancelled" : "failed", code: job.code || null, error: job.error || null };
+    return { ...base, status: "made", bytes: mobile.previewFile(job, path.join(DATA, "previews")).bytes };
+  },
+  /* One piece of the sample this task's own preview job made (by the job, never by a name from the request). */
+  async "montclip/mobile-preview-chunk"(p) {
+    const rec = mobileStore.get("previews", p.session);
+    if (!rec) throw Object.assign(new Error("no sample"), { code: "NOT_A_PREVIEW" });
+    const f = mobile.previewFile(await exportJob(rec.job, p.session), path.join(DATA, "previews"));
+    return mobile.readChunk(f.file, f.bytes, p.offset);
+  },
+  /* The logic page stored the sample with Cindy (its media library): remember which, and say which older one to let go. */
+  async "montclip/mobile-preview-kept"(p) {
+    const rec = mobileStore.get("previews", p.session);
+    if (!rec || rec.job !== p.job || !/^[A-Za-z0-9]{8,128}$/.test(String(p.hash || "")) || !/^\.[a-z0-9]{1,8}$/.test(String(p.ext || "")))
+      throw Object.assign(new Error("not this task's sample"), { code: "BAD_REQUEST" });
+    const old = rec.media && rec.media.hash !== p.hash ? rec.media.hash : null;
+    mobileStore.set("previews", p.session, { ...rec, media: { hash: p.hash, ext: p.ext, job: rec.job } });
+    return { release: old };
+  },
+  /* Export the whole edit (or IN–OUT) as the project is set up, into MontClip's own exports folder: in this task's
+     open editor tab, else headless — the engine's own queue, the same job the chat's export makes. Asked again
+     while it runs, it answers with the one that is running. */
+  async "montclip/mobile-export-start"(p) {
+    const rec = mobileStore.get("exports", p.session);
+    if (rec) {
+      try { const j = await exportJob(rec.job, p.session); if (j.status === "pending" || j.status === "running") return { ...mobileExport(j), already: true }; }
+      catch (e) { if (e.code !== "NO_JOB") throw e; }
+    }
+    // a delivery preset from a fixed list: the project's own default may need an encoder this computer lacks (#61)
+    const preset = mobile.EXPORT_PRESETS.includes(p.preset) ? p.preset : mobile.EXPORT_PRESETS[0];
+    const job = await METHODS["montclip/export-start"]({ session: p.session, project: p.project, where: "auto", preset });
+    mobileStore.set("exports", p.session, { job: job.id, project: p.project, started: Date.now() });
+    note({ event: "mobile-export", via: job.via });
+    return mobileExport(job);
+  },
+  async "montclip/mobile-export-status"(p) {
+    const rec = mobileStore.get("exports", p.session);
+    if (!rec) return { status: "none" };
+    try { return { ...mobileExport(await METHODS["montclip/export-job"]({ id: rec.job, session: p.session })), started: rec.started }; }
+    catch (e) { if (e.code !== "NO_JOB") throw e; return { job: rec.job, status: "gone", started: rec.started }; }
+  },
+  async "montclip/mobile-export-cancel"(p) {
+    const rec = mobileStore.get("exports", p.session);
+    if (!rec) return { status: "none" };
+    await METHODS["montclip/export-cancel"]({ id: rec.job, session: p.session });
+    return { job: rec.job, cancelling: true };
+  },
 };
 
+const mobileStore = mobile.createMobileStore({ file: path.join(DATA, "cindy-mobile.json") });
+async function readDoc() {
+  const r = await api("GET", "/api/project");
+  if (r.status !== 200 || !r.body || typeof r.body !== "object") throw Object.assign(new Error("the project could not be read"), { code: "NO_PROJECT" });
+  return r.body;
+}
+async function editorOpen(p) {
+  try { return (await api("POST", "/api/ui/command", { cmd: "state", session: p.session, project: p.project })).status === 200; }
+  catch { return false; }
+}
+async function mobileView(p, doc) {
+  return { session: p.session, project: p.project, ...mobile.timelineView(doc || await readDoc()), editorOpen: await editorOpen(p),
+    ffmpeg: ffmpegState(), browser: !!started.browser, steps: mobileStore.counts(p.project) };
+}
+/** An export job for the phone: status, progress and file names — never a path. */
+function mobileExport(job) {
+  const outs = job.result && Array.isArray(job.result.outputs) ? job.result.outputs.filter((o) => o && o.ok && o.file).map((o) => path.basename(String(o.file))) : [];
+  const files = job.status !== "done" ? [] : outs.length ? outs : job.src ? [path.basename(decodeURIComponent(String(job.src).split("?")[0]))] : [];
+  return { job: job.id, status: job.status === "pending" ? "running" : job.status, progress: job.progress || 0, via: job.via || null,
+    code: job.code || null, error: job.error || null, files };
+}
 // Bind and operate in one queue: async readline listeners otherwise interleave at every await.
 let taskOperations = Promise.resolve();
+/* Which phone requests open the task's project first (and so wait their turn with every other task operation). */
+const MOBILE_BOUND = ["montclip/mobile-open", "montclip/mobile-cut", "montclip/mobile-undo", "montclip/mobile-preview-start", "montclip/mobile-export-start"];
 function dispatch(method, params) {
   const long = method === 'montclip/call' && ['montclip_transcribe', 'montclip_captions', 'montclip_songs', 'montclip_highlights'].includes(params.name);
   let project;
@@ -486,6 +649,23 @@ function dispatch(method, params) {
     if (p.session && method === 'montclip/call' && p.name === 'montclip_projects' &&
         (p.arguments?.taskId || ['new', 'open', 'duplicate'].includes(p.arguments?.action)))
       return taskProjects(p);
+    if (method.startsWith('montclip/mobile-') && method !== 'montclip/mobile-projects') {
+      await start();
+      const want = mobile.SESSION_RE.test(String(p.session || '')) ? binder.map()[p.session] : null;
+      const list = want ? (await api('GET', '/api/projects')).body || {} : {};
+      // only a task that already has its project: a phone request never makes a task or a project
+      if (!want || !(list.projects || []).some((x) => x.id === want)) throw Object.assign(new Error('no such task project'), { code: 'NO_SUCH_TASK' });
+      if (MOBILE_BOUND.includes(method)) {
+        if (list.active !== want) {
+          // opening it would take the engine away from a project that is exporting
+          let busy = null;
+          try { busy = (await api('GET', '/api/export/active', undefined, { timeoutMs: 2000 })).body.active; } catch (e) { busy = null; }
+          if (!(busy === 0)) throw Object.assign(new Error('another project is exporting, or that could not be told'), { code: 'EXPORT_RUNNING_ELSEWHERE' });
+        }
+        p.project = (await binder.bind(p.session)).project;
+        if (p.expectedProject && p.expectedProject !== p.project) throw Object.assign(new Error('the task project changed'), { code: 'PROJECT_CHANGED' });
+      }
+    }
     if (p.session && ['montclip/call', 'montclip/ui', 'montclip/export-start'].includes(method)) {
       await start();
       if (method === 'montclip/export-start' && p.expectedProject) {
@@ -499,7 +679,7 @@ function dispatch(method, params) {
     if (long) p.arguments = { ...p.arguments, wait_ms: 0 };
     return METHODS[method](p);
   };
-  if (!['montclip/bind', 'montclip/call', 'montclip/ui', 'montclip/export-start', 'montclip/editor-ticket'].includes(method)) return run();
+  if (!['montclip/bind', 'montclip/call', 'montclip/ui', 'montclip/export-start', 'montclip/editor-ticket', ...MOBILE_BOUND].includes(method)) return run();
   const result = taskOperations.then(run);
   taskOperations = result.catch(() => {});
   if (!long) return result;
