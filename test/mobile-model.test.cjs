@@ -1,1 +1,123 @@
+"use strict";
+// The phone editor's pure parts (#125): what the worker lets a phone request do (node/mobile.cjs) and the page's
+// own arithmetic (mobile/panel-model.js). No engine, no browser, no media.
+const test = require("node:test"), assert = require("node:assert/strict");
+const fs = require("node:fs"), path = require("node:path"), os = require("node:os");
+const ROOT = path.resolve(__dirname, "..");
+const mobile = require(path.join(ROOT, "node", "mobile.cjs"));
+const M = require(path.join(ROOT, "mobile", "panel-model.js"));
 
+const doc = (clips, extra) => Object.assign({ name: "演示", revision: 7, width: 1280, height: 720, fps: 30, tracks: [{}, {}],
+  clips: clips || [{ id: "c1", track: "V1", start: 0, duration: 8, kind: "video", name: "a.mp4" }, { id: "c2", track: "A1", start: 8, duration: 4, kind: "audio", name: "b.wav" }] }, extra);
+const code = (fn) => { try { fn(); } catch (e) { return e.code; } return null; };
+
+test("timelineView gives the phone names and times, never a path or a media source", () => {
+  const d = doc([{ id: "c1", track: "V1", start: 0, duration: 8, kind: "video", name: "a.mp4", src: "C:\\Users\\someone\\a.mp4", path: "C:\\Users\\someone\\a.mp4", mediaId: "m1" }],
+    { media: [{ id: "m1", path: "C:\\Users\\someone\\a.mp4" }] });
+  const v = mobile.timelineView(d), text = JSON.stringify(v);
+  assert.equal(v.duration, 8); assert.equal(v.revision, 7); assert.equal(v.clips.length, 1);
+  assert.deepEqual(Object.keys(v.clips[0]).sort(), ["duration", "id", "kind", "name", "start", "track"]);
+  assert.doesNotMatch(text, /Users|someone|\\\\|media"/);
+});
+
+test("timelineView stays under the phone bridge's message size for a very long timeline", () => {
+  const many = Array.from({ length: 5000 }, (_, i) => ({ id: "clip-" + i, track: "V" + (1 + i % 3), start: i * 2, duration: 2, kind: "video", name: "一段很长很长的素材名字 " + i + ".mp4" }));
+  const v = mobile.timelineView(doc(many));
+  assert.ok(Buffer.byteLength(JSON.stringify(v)) <= mobile.MAX_VIEW_BYTES);
+  assert.ok(v.clips.length <= mobile.MAX_CLIPS);
+  assert.equal(v.clipsTotal, 5000);
+  assert.equal(v.duration, 10000);
+});
+
+test("checkCut accepts a range inside the timeline at the revision the phone read, and nothing else", () => {
+  const d = doc();
+  assert.deepEqual(mobile.checkCut(d, 2, 4, 7), { from: 2, to: 4 });
+  assert.equal(code(() => mobile.checkCut(d, 2, 4, 6)), "STALE");
+  assert.equal(code(() => mobile.checkCut(d, 4, 2, 7)), "BAD_RANGE");
+  assert.equal(code(() => mobile.checkCut(d, 2, 2.01, 7)), "BAD_RANGE");
+  assert.equal(code(() => mobile.checkCut(d, -1, 4, 7)), "BAD_RANGE");
+  assert.equal(code(() => mobile.checkCut(d, 2, 99, 7)), "BAD_RANGE");
+  assert.equal(code(() => mobile.checkCut(d, "2", NaN, 7)), "BAD_RANGE");
+  assert.equal(code(() => mobile.checkCut(d, 2, 4, undefined)), "BAD_REQUEST");
+});
+
+test("previewWindow is at most 30 s from the playhead and inside the timeline", () => {
+  assert.deepEqual(mobile.previewWindow(doc(), 0), { start: 0, end: 12 });
+  const long = doc([{ id: "c", track: "V1", start: 0, duration: 100, kind: "video", name: "x" }]);
+  const w = mobile.previewWindow(long, 50);
+  assert.equal(w.start, 50); assert.equal(w.end - w.start, mobile.PREVIEW_SEC);
+  const tail = mobile.previewWindow(long, 99.9);
+  assert.ok(tail.end <= 100 && tail.end - tail.start > 1, "near the end it still has something to play");
+  assert.equal(code(() => mobile.previewWindow(doc([]), 0)), "EMPTY_TIMELINE");
+});
+
+test("previewFile reads only a finished preview job's own file in the previews folder", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "montclip-mobile-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const previews = path.join(dir, "previews"); fs.mkdirSync(previews);
+  fs.writeFileSync(path.join(previews, "p1.mp4"), Buffer.alloc(1000, 7));
+  fs.writeFileSync(path.join(dir, "secret.txt"), "no");
+  const ok = mobile.previewFile({ status: "done", preview: true, src: "/previews/p1.mp4?v=1" }, previews);
+  assert.equal(ok.bytes, 1000); assert.equal(path.dirname(ok.file), previews);
+  for (const job of [
+    { status: "done", preview: false, src: "/previews/p1.mp4" },
+    { status: "running", preview: true, src: "/previews/p1.mp4" },
+    { status: "done", preview: true, src: "/exports/p1.mp4" },
+    { status: "done", preview: true, src: "/previews/../secret.txt" },
+    { status: "done", preview: true, src: "/previews/..%2Fsecret.txt" },
+    { status: "done", preview: true, src: "/previews/missing.mp4" },
+  ]) assert.equal(code(() => mobile.previewFile(job, previews)), "NOT_A_PREVIEW", JSON.stringify(job));
+  // pieces: base64 that joins cleanly, a next offset, and no reading past the end
+  const a = mobile.readChunk(ok.file, ok.bytes, 0);
+  assert.equal(Buffer.from(a.data, "base64").length, 1000); assert.equal(a.next, null);
+  assert.equal(mobile.CHUNK_BYTES % 3, 0);
+  assert.equal(code(() => mobile.readChunk(ok.file, ok.bytes, 1000)), "BAD_REQUEST");
+  assert.equal(code(() => mobile.readChunk(ok.file, ok.bytes, -1)), "BAD_REQUEST");
+});
+
+test("the phone's undo steps are kept per project, survive a restart and are dropped when told", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "montclip-mobile-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "cindy-mobile.json");
+  let s = mobile.createMobileStore({ file });
+  s.cut("p1", { version: 3, revision: 8 }); s.cut("p1", { version: 4, revision: 9 }); s.cut("p2", { version: 1, revision: 2 });
+  assert.deepEqual(s.counts("p1"), { undo: 2, redo: 0 });
+  assert.deepEqual(s.top("undo", "p1"), { version: 4, revision: 9 });
+  s.move("undo", "redo", "p1", { version: 5, revision: 10 });
+  assert.deepEqual(s.counts("p1"), { undo: 1, redo: 1 });
+  s = mobile.createMobileStore({ file });
+  assert.deepEqual(s.counts("p1"), { undo: 1, redo: 1 });
+  assert.deepEqual(s.top("redo", "p1"), { version: 5, revision: 10 });
+  s.cut("p1", { version: 6, revision: 11 });
+  assert.deepEqual(s.counts("p1"), { undo: 2, redo: 0 }, "a new cut ends what could be redone");
+  s.forget("p1");
+  assert.deepEqual(s.counts("p1"), { undo: 0, redo: 0 });
+  assert.deepEqual(s.counts("p2"), { undo: 1, redo: 0 });
+  s.set("exports", "task-1", { job: "j1" });
+  assert.deepEqual(mobile.createMobileStore({ file }).get("exports", "task-1"), { job: "j1" });
+});
+
+test("page model: clock, zoom, touch position, marks and the sample", () => {
+  assert.equal(M.clock(0), "0:00.0"); assert.equal(M.clock(65.34), "1:05.3"); assert.equal(M.clock(3725), "1:02:05.0");
+  assert.deepEqual(M.viewport(120, 1, 60), { start: 0, end: 120 });
+  assert.deepEqual(M.viewport(120, 4, 0), { start: 0, end: 30 });
+  assert.deepEqual(M.viewport(120, 4, 119), { start: 90, end: 120 });
+  assert.deepEqual(M.viewport(0, 1, 0), { start: 0, end: 1 });
+  assert.equal(M.maxZoom(1), 1); assert.ok(M.maxZoom(120) >= 32);
+  const view = M.viewport(120, 4, 60);          // 45–75
+  assert.equal(M.timeAt(160, 320, view, 120, 30), 60);
+  assert.equal(M.timeAt(-50, 320, view, 120, 30), 45);
+  assert.equal(M.timeAt(999, 320, view, 120, 30), 75);
+  { const f = M.timeAt(1, 320, { start: 0, end: 1 }, 1, 30) * 30; assert.ok(Math.abs(f - Math.round(f)) < 1e-9, "snaps to a frame"); }
+  assert.equal(M.place(0, 10, view), null);
+  assert.deepEqual(M.place(50, 10, view), { left: (5 / 30) * 100, width: (10 / 30) * 100 });
+  assert.deepEqual(M.cutRange(4, 2, 12), { from: 2, to: 4 });
+  assert.equal(M.cutRange(2, 2.01, 12), null); assert.equal(M.cutRange(null, 2, 12), null);
+  const sample = { src: "/media/x.mp4", start: 10, end: 40, revision: 7 };
+  assert.equal(M.sampleTime(12.5, sample, 7), 2.5);
+  assert.equal(M.sampleTime(45, sample, 7), null);
+  assert.equal(M.sampleTime(12.5, sample, 8), null, "a sample of an older timeline is not played as the current one");
+  assert.equal(M.percent(0.426), 43); assert.equal(M.percent(7), 100);
+  assert.ok(M.ticks(view).length >= 3 && M.ticks(view).length <= 8);
+  assert.equal(M.projectMeta({ clips: 3, duration: 12, modified: "2026-12-14T08:23:11.000Z" }), "3 段 · 0:12 · 12-14 08:23");
+});
