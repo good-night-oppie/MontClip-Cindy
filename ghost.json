@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "minCindyVersion": "0.1.122",
+  "minCindyVersion": "0.1.180",
   "id": "montclip",
   "name": "MontClip",
   "description": "在 Cindy 任务里打开 MontClip 剪辑器，跟聊天并排。直接跟 AI 说怎么剪本机的录像和音频：删一段、剪掉停顿、加字幕、调音量、降噪、导出 MP4。每一步都能撤销、重做，也能回到以前的版本。MontClip 在这台电脑上运行，会读写这台电脑上的文件。",
@@ -156,6 +156,17 @@
     "title": "MontClip 面板",
     "html": "panel.html",
     "position": "right"
+  },
+  "mobile": {
+    "channels": [
+      "montclip-mobile"
+    ],
+    "panel": "mobile/panel.html"
+  },
+  "cindy": {
+    "media": [
+      "deposit"
+    ]
   },
   "preview": {
     "hosts": [
