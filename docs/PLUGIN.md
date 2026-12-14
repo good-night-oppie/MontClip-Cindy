@@ -32,8 +32,10 @@ The second shell around the one MontClip engine (the repository root). The first
   `X-MontClip-Session`. Everything else gets 403. The token never goes into a tool result.
 - **The phone editor (#125, ADR-006).** Cindy's phone app shows `mobile/panel.html` (`ghost.json` `mobile.panel`) from the
   plugin's row on the phone; the computer must be on with Cindy running. The page is not the editor: it lists the tasks
-  that have a project, draws the timeline, moves a playhead by touch, plays a quick sample (up to 30 s from the playhead,
-  made by the engine's preview export and stored with Cindy through `cindy.media: ["deposit"]`), cuts IN–OUT out of the
+  that have a project, draws the timeline as blocks (no clip, file or caption names), moves a playhead by touch, plays a
+  quick sample (up to 30 s from the playhead, made by the engine's preview export and stored with Cindy through
+  `cindy.media: ["deposit"]` — off until 「允许把预览小样送到手机」 is turned on in the plugin's settings at the computer,
+  `settings.html`; turning it off releases the stored samples), cuts IN–OUT out of the
   timeline (the engine's `extract`; a version is saved first, and undo restores it — never the editor's own undo stack) and
   starts a 1080p / 720p MP4 export on the computer, whose progress it shows again after the phone app or the client
   changes. It talks only on its own channel, `montclip-mobile`, with a fixed list of requests (`MOBILE_REQUESTS` in
