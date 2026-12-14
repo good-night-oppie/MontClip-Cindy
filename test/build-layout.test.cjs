@@ -24,7 +24,7 @@ test("an engine with no code stops the build instead of shipping an empty app", 
       if (f.isFile() && (f.name === "ghost.json" || f.name === "LICENSE" || /\.(js|cjs|html|css)$/.test(f.name)))
         fs.copyFileSync(path.join(ROOT, f.name), path.join(dir, f.name));
     }
-    for (const d of ["tools", "node", "assets", "embed"]) if (fs.existsSync(path.join(ROOT, d))) fs.cpSync(path.join(ROOT, d), path.join(dir, d), { recursive: true });
+    for (const d of ["tools", "node", "assets", "embed", "mobile"]) if (fs.existsSync(path.join(ROOT, d))) fs.cpSync(path.join(ROOT, d), path.join(dir, d), { recursive: true });
     fs.copyFileSync(path.join(ROOT, "asr-download.json"), path.join(dir, "asr-download.json"));
     // an engine whose only tracked files are pages and licences: no .js at all
     const engine = path.join(dir, "engine");
