@@ -190,3 +190,22 @@ test("export from the phone: a preset from the list, progress, and a file count 
   const [c] = await h.ask("export-cancel", { session: "task-1" });
   assert.equal(c.ok, true);
 });
+
+test("evicted preview hashes returned by preview-start or preview-kept are released via release_media", async () => {
+  const h = host({
+    "montclip/mobile-preview-start": async () => ({ job: "x_101", start: 0, end: 12, revision: 3, status: "running", progress: 0, release: ["evicted000001"] }),
+    "montclip/mobile-preview-status": async () => ({ job: "x_101", start: 0, end: 12, revision: 3, status: "made", bytes: 6, release: [] }),
+    "montclip/mobile-preview-chunk": async () => ({ data: "QUJDREVG", next: null, bytes: 6 }),
+    "montclip/mobile-preview-kept": async () => ({ release: ["replaced00001", "evicted000002"] }),
+  });
+  const [s] = await h.ask("preview-start", { session: "task-101", project: "p_101", start: 0 });
+  assert.equal(s.ok, true);
+  assert.equal("release" in s, false, "release hashes are never forwarded to the phone");
+  const [r] = await h.ask("preview-status", { session: "task-101" });
+  assert.equal(r.ok, true);
+  assert.equal(r.status, "ready");
+  assert.deepEqual(
+    h.sent.filter((m) => m.kind === "release_media").map((m) => m.hash),
+    ["evicted000001", "replaced00001", "evicted000002"],
+  );
+});
