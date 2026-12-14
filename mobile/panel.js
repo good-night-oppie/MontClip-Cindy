@@ -14,6 +14,8 @@
     connecting: "正在连接电脑上的 MontClip…",
     silent: "电脑没有回应。请确认电脑开着 Cindy 并且联网，然后再试。",
     noSample: "这里还没有预览。生成一段 30 秒的预览，就能在手机上播放。",
+    previewOff: "手机音画预览默认关闭。请在电脑端 MontClip 面板或 Cindy 插件页 → MontClip → 设置里打开「允许把预览小样送到手机」。时间线查看与导出不受影响。",
+    editPaused: "手机剪切、撤销和重做在写入端保护通过前暂时停用；请在电脑剪辑器里操作。",
     staleSample: "时间线改过了。重新生成预览，看改过之后的样子。",
     elsewhere: "预览是另一段的。把播放头拖回去，或者在这里重新生成。",
     making: "电脑正在生成预览…",
@@ -83,7 +85,7 @@
   function show(screen) {
     $("list").hidden = screen !== "list";
     $("editor").hidden = screen !== "editor";
-    if (mobile) try { mobile.setNavigation(screen === "editor", screen === "editor" && S.view ? S.view.name : "MontClip"); } catch (e) { /* older app */ }
+    if (mobile) try { mobile.setNavigation(screen === "editor", screen === "editor" && S.view ? S.view.code : "MontClip"); } catch (e) { /* older app */ }
   }
   const draft = {
     read: async () => { try { return mobile ? await mobile.readDraft("last") : null; } catch (e) { return null; } },
@@ -104,7 +106,7 @@
     for (const p of projects) {
       const li = document.createElement("li"), b = document.createElement("button");
       b.type = "button";
-      const name = document.createElement("span"); name.className = "name"; name.textContent = p.name || "未命名项目";
+      const name = document.createElement("span"); name.className = "name"; name.textContent = p.code || "未编号项目";
       const meta = document.createElement("span"); meta.className = "meta"; meta.textContent = M.projectMeta(p);
       b.append(name, meta);
       if (p.active) { const now = document.createElement("span"); now.className = "now"; now.textContent = "电脑上正开着"; b.append(now); }
@@ -117,12 +119,14 @@
   /* ── opening a project ── */
   function take(a) {
     const before = S.view;
-    S.view = { session: a.session, project: a.project, name: a.name || "", revision: a.revision || 0, fps: a.fps || 30, duration: a.duration || 0,
-      tracks: Array.isArray(a.tracks) ? a.tracks : [], clips: Array.isArray(a.clips) ? a.clips : [], clipsTotal: a.clipsTotal || 0, editorOpen: !!a.editorOpen, steps: a.steps || { undo: 0, redo: 0 } };
+    S.view = { session: a.session, project: a.project, code: a.code || "", revision: a.revision || 0, fps: a.fps || 30, duration: a.duration || 0,
+      tracks: Array.isArray(a.tracks) ? a.tracks : [], clips: Array.isArray(a.clips) ? a.clips : [], clipsTotal: a.clipsTotal || 0,
+      editorOpen: !!a.editorOpen, previewAllowed: a.previewAllowed === true, editEnabled: a.editEnabled === true, steps: a.steps || { undo: 0, redo: 0 } };
     if (!before || before.revision !== S.view.revision) { S.inPoint = S.outPoint = null; }
+    if (!S.view.previewAllowed) { stopPlaying(); dropSample(); S.preview = null; }
     S.t = M.clamp(S.t, 0, S.view.duration);
     S.zoom = M.clamp(S.zoom, 1, M.maxZoom(S.view.duration));
-    $("title").textContent = S.view.name;
+    $("title").textContent = S.view.code;
     $("timelineHint").textContent = (S.view.editorOpen ? TEXT.hintEditor : TEXT.hintNoEditor) +
       (S.view.clipsTotal > S.view.clips.length ? " 这里画出了前 " + S.view.clips.length + " 段，共 " + S.view.clipsTotal + " 段。" : "");
     draw();
@@ -147,8 +151,14 @@
     if (a.ok && S.view && a.session === S.view.session) take(a);
     else if (!a.ok && a.code !== "SILENT") { fail(a); if (a.code === "NO_SUCH_TASK" || a.code === "PROJECT_CHANGED") leave(); }
   }
+  function releasePreview(session) {
+    if (!session) return;
+    try { channel.postMessage({ requestId: newId(), type: "preview-release", session }); } catch (e) { /* closing */ }
+  }
   function leave() {
+    const session = S.view ? S.view.session : null;
     stopPlaying(); stopPolling(); dropSample();
+    releasePreview(session);
     S.view = null; draft.write(null);
     loadList(null);
   }
@@ -197,15 +207,16 @@
     const at = cut ? M.place(cut.from, cut.to - cut.from, view) : null;
     el.hidden = !at;
     if (at) { el.style.left = at.left + "%"; el.style.width = at.width + "%"; }
-    $("marks").textContent = S.inPoint == null && S.outPoint == null ? "" :
+    $("marks").textContent = !S.view.editEnabled ? TEXT.editPaused :
+      S.inPoint == null && S.outPoint == null ? "" :
       TEXT.marks(S.inPoint, S.outPoint) + (S.inPoint != null && S.outPoint != null && !cut ? "。" + TEXT.marksShort : "");
   }
   function drawButtons() {
-    const v = S.view, empty = !(v.duration > 0);
-    $("cut").disabled = S.busy || !M.cutRange(S.inPoint, S.outPoint, v.duration);
-    $("markIn").disabled = $("markOut").disabled = empty;
-    $("undo").disabled = S.busy || !(v.editorOpen || v.steps.undo > 0);
-    $("redo").disabled = S.busy || !(v.editorOpen || v.steps.redo > 0);
+    const v = S.view, empty = !(v.duration > 0), editable = v.editEnabled === true;
+    $("cut").disabled = !editable || S.busy || !M.cutRange(S.inPoint, S.outPoint, v.duration);
+    $("markIn").disabled = $("markOut").disabled = !editable || empty;
+    $("undo").disabled = !editable || S.busy || !(v.steps.undo > 0);
+    $("redo").disabled = !editable || S.busy || !(v.steps.redo > 0);
     $("zoomOut").disabled = S.zoom <= 1;
     $("zoomIn").disabled = S.zoom >= M.maxZoom(v.duration);
     const running = S.exportJob && S.exportJob.status === "running";
@@ -216,6 +227,14 @@
   function sampleAt() { return S.sample && S.sample.url ? M.sampleTime(S.t, S.sample, S.view.revision) : null; }
   function drawCover() {
     if (!S.view) return;
+    if (!S.view.previewAllowed) {
+      $("cover").hidden = false;
+      $("play").disabled = true;
+      $("makePreview").hidden = true;
+      $("previewMeter").hidden = true;
+      $("coverText").textContent = TEXT.previewOff;
+      return;
+    }
     const p = S.preview, running = p && (p.status === "running" || p.status === "made" || p.status === "fetching");
     const playable = sampleAt() != null;
     $("cover").hidden = playable && !running;
@@ -340,6 +359,7 @@
     const a = await ask("preview-status", { session }, 120000);
     if (!S.view || S.view.session !== session) return;
     if (!a.ok) { if (S.preview && S.preview.status === "running") S.timers.preview = setTimeout(pollPreview, 4000); return; }
+    if (a.status === "off") { S.view.previewAllowed = false; S.preview = null; stopPlaying(); dropSample(); drawCover(); return; }
     if (a.status === "ready" && a.src) { await fetchSample(a); return; }
     S.preview = a;
     if (a.status === "failed") say(a.message || TEXT.sampleFailed, true);
@@ -379,8 +399,8 @@
     if (!cut) return;
     change("cut", { from: cut.from, to: cut.to, baseRevision: S.view.revision }, () => { seek(cut.from); say(TEXT.cutDone(cut.from, cut.to)); tellComputer(); });
   });
-  $("undo").addEventListener("click", () => change("undo", {}, () => { seek(S.t); say(TEXT.undone); }));
-  $("redo").addEventListener("click", () => change("redo", {}, () => { seek(S.t); say(TEXT.redone); }));
+  $("undo").addEventListener("click", () => change("undo", { baseRevision: S.view.revision }, () => { seek(S.t); say(TEXT.undone); }));
+  $("redo").addEventListener("click", () => change("redo", { baseRevision: S.view.revision }, () => { seek(S.t); say(TEXT.redone); }));
 
   /* ── export ── */
   function showExport(x) {
@@ -436,6 +456,10 @@
     } catch (e) { /* older app */ }
   }
   document.addEventListener("visibilitychange", () => { if (document.hidden) stopPlaying(); });
+  window.addEventListener("pagehide", () => {
+    stopPlaying(); stopPolling(); dropSample();
+    if (S.view) releasePreview(S.view.session);
+  });
   window.addEventListener("resize", () => { if (S.view) draw(); });
 
   (async () => {

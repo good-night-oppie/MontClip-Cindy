@@ -11,13 +11,19 @@ const doc = (clips, extra) => Object.assign({ name: "演示", revision: 7, width
   clips: clips || [{ id: "c1", track: "V1", start: 0, duration: 8, kind: "video", name: "a.mp4" }, { id: "c2", track: "A1", start: 8, duration: 4, kind: "audio", name: "b.wav" }] }, extra);
 const code = (fn) => { try { fn(); } catch (e) { return e.code; } return null; };
 
-test("timelineView gives the phone the timeline's shape, never a clip name, a caption, a path or a media source", () => {
+test("timelineView gives the phone the timeline's shape and stable project code, never a project name, clip name, caption, path or media source", () => {
   const d = doc([{ id: "c1", track: "V1", start: 0, duration: 8, kind: "video", name: "a.mp4", src: "C:\\Users\\someone\\a.mp4", path: "C:\\Users\\someone\\a.mp4", mediaId: "m1" }],
-    { media: [{ id: "m1", path: "C:\\Users\\someone\\a.mp4" }] });
-  const v = mobile.timelineView(d), text = JSON.stringify(v);
+    { name: "观众昵称甲的直播片段", media: [{ id: "m1", path: "C:\\Users\\someone\\a.mp4" }] });
+  const v = mobile.timelineView(d, "proj_alpha"), text = JSON.stringify(v);
   assert.equal(v.duration, 8); assert.equal(v.revision, 7); assert.equal(v.clips.length, 1);
-  assert.deepEqual(Object.keys(v.clips[0]).sort(), ["duration", "id", "kind", "start", "track"]);
-  assert.doesNotMatch(text, /Users|someone|\\\\|media"|a\.mp4/);
+  assert.match(v.code, /^MC-[0-9A-F]{6}$/);
+  assert.equal("name" in v, false, "real project name must never be sent to mobile");
+  assert.deepEqual(Object.keys(v.clips[0]).sort(), ["duration", "id", "index", "kind", "start", "track"]);
+  assert.equal(v.clips[0].index, 1);
+  assert.doesNotMatch(text, /Users|someone|\\\\|media"|a\.mp4|观众昵称|proj_alpha/);
+  // Two same-length projects with mock nicknames get distinct, stable codes derived from project id only
+  assert.notEqual(mobile.projectCode("proj_alpha"), mobile.projectCode("proj_beta"));
+  assert.equal(mobile.projectCode("proj_alpha"), v.code);
 });
 
 test("timelineView stays under the phone bridge's message size for a very long timeline", () => {
@@ -97,7 +103,7 @@ test("the phone's undo steps are kept per project, survive a restart and are dro
   assert.deepEqual(mobile.createMobileStore({ file }).get("exports", "task-1"), { job: "j1" });
 });
 
-test("the phone preview is off until it is turned on, and turning it off forgets every stored sample", (t) => {
+test("the phone preview is off until it is turned on, and releases on switch-off, task/project deletion, page leave, or 24h expiry", (t) => {
   const dir = fs.mkdtempSync(path.join(ROOT, ".mobile-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "cindy-mobile.json");
@@ -105,15 +111,23 @@ test("the phone preview is off until it is turned on, and turning it off forgets
   assert.equal(s.previewAllowed(), false);
   assert.deepEqual(s.allowPreview(true), []);
   assert.equal(mobile.createMobileStore({ file }).previewAllowed(), true, "it is kept across restarts");
-  s.set("previews", "task-1", { job: "j1", media: { hash: "aaaaaaaa1111", ext: ".mp4", job: "j1" } });
-  s.set("previews", "task-2", { job: "j2", media: { hash: "bbbbbbbb2222", ext: ".mp4", job: "j2" } });
-  s.set("previews", "task-3", { job: "j3", media: null });
-  assert.deepEqual(s.sweepPreviews(["task-2", "task-3"]), ["aaaaaaaa1111"], "a task that is gone leaves no sample");
+  const t0 = 1_700_000_000_000;
+  s.set("previews", "task-1", { job: "j1", project: "p1", storedAt: t0, media: { hash: "aaaaaaaa1111", ext: ".mp4", job: "j1" } });
+  s.set("previews", "task-2", { job: "j2", project: "p2", storedAt: t0, media: { hash: "bbbbbbbb2222", ext: ".mp4", job: "j2" } });
+  s.set("previews", "task-3", { job: "j3", project: "p3", storedAt: t0, media: { hash: "cccccccc3333", ext: ".mp4", job: "j3" } });
+  s.set("previews", "task-4", { job: "j4", project: "p4", storedAt: t0, media: { hash: "dddddddd4444", ext: ".mp4", job: "j4" } });
+  assert.deepEqual(s.sweepPreviews(["task-2", "task-3", "task-4"], ["p1", "p2", "p3", "p4"], t0 + 1000), ["aaaaaaaa1111"], "a task that is gone leaves no sample");
   assert.equal(s.get("previews", "task-1"), null);
-  assert.deepEqual(s.sweepPreviews(["task-2", "task-3"]), []);
-  assert.deepEqual(s.allowPreview(false), ["bbbbbbbb2222"]);
+  assert.deepEqual(s.sweepPreviews(["task-2", "task-3", "task-4"], ["p2", "p4"], t0 + 2000), ["cccccccc3333"], "a deleted project leaves no sample");
+  assert.equal(s.get("previews", "task-3"), null);
+  assert.deepEqual(s.clearPreview("task-4"), ["dddddddd4444"], "leaving the mobile page releases its sample");
+  assert.equal(s.get("previews", "task-4"), null);
+  assert.deepEqual(s.sweepPreviews(["task-2"], ["p2"], t0 + mobile.PREVIEW_TTL_MS), ["bbbbbbbb2222"], "24h TTL releases expired samples");
+  assert.equal(s.get("previews", "task-2"), null);
+  s.set("previews", "task-2", { job: "j5", project: "p2", storedAt: t0, media: { hash: "eeeeeeee5555", ext: ".mp4", job: "j5" } });
+  assert.deepEqual(s.allowPreview(false), ["eeeeeeee5555"]);
   assert.equal(s.previewAllowed(), false);
-  assert.equal(s.get("previews", "task-2"), null); assert.equal(s.get("previews", "task-3"), null);
+  assert.equal(s.get("previews", "task-2"), null);
 });
 
 test("page model: clock, zoom, touch position, marks and the sample", () => {
