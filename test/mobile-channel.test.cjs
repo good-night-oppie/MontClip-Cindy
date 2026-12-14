@@ -178,8 +178,8 @@ test("a failed job tells the phone a written sentence, never the engine's own wo
 
 test("export from the phone: a preset from the list, progress, and a file count only", async () => {
   const h = host({
+    "montclip/mobile-export-start": async (p) => ({ job: "x_3", status: "running", progress: 0, files: [], preset: p.preset }),
     "montclip/mobile-export-status": async () => ({ job: "x_3", status: "done", progress: 1, files: 1 }),
-    "montclip/mobile-export-start": async (p) => ){ job: "x_3", status: "running", progress: 0, files: [], preset: p.preset }),
     "montclip/mobile-export-cancel": async () => ({ job: "x_3", cancelling: true }),
   });
   const [a] = await h.ask("export-start", { session: "task-1", project: "p_1", preset: "youtube", folder: "C:\\Users\\streamer\\Desktop", args: ["-f"] });
