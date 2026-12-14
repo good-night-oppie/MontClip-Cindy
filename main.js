@@ -1053,7 +1053,8 @@ cindy.onHostMessage(async function (msg) {
 /* Pages ↔ logic page. A page posts {reqId, type}; the answer carries the same reqId. Pages resend until answered,
    so a request that repeats is answered again, not run again. */
 // the phone's own channel (the phone editor, at the end of this file); made first, so the desktop pages' channel stays the last one made
-const mobileChannel = new BroadcastChannel('montclip-mobile');
+let mobileChannel = null;
+try { mobileChannel = new BroadcastChannel('montclip-mobile'); } catch (e) { mobileChannel = null; }
 const channel = new BroadcastChannel('montclip');
 const answered = new Map();
 channel.onmessage = async (e) => {
@@ -1117,7 +1118,8 @@ const MOBILE_TEXT = {
   RESTORE_FAILED: '没能恢复到剪之前的版本，项目没有改动。再试一次。',
   EMPTY_TIMELINE: '时间线上还没有片段，没有可以预览的。',
   PREVIEW_TOO_LARGE: '这段预览太大，传不到手机上。把播放头移到别处再试。',
-  PREVIEW_OFF: '手机预览没有打开。在电脑上打开 Cindy 的插件页，进 MontClip 的设置，打开「允许把预览小样送到手机」。',
+  PREVIEW_OFF: '手机音画预览默认关闭。请在电脑端 MontClip 面板或 Cindy 插件页 → MontClip → 设置里打开「允许把预览小样送到手机」。',
+  EDIT_DISABLED: '手机剪切、撤销和重做在写入端保护通过前暂时停用；请在电脑剪辑器里操作。',
   NOT_A_PREVIEW: '这段预览已经不在了。再点一次「生成预览」。',
   DEPOSIT_FAILED: '预览做好了，但没能交给 Cindy 传到手机。再点一次「生成预览」。',
   DATA_DIR_IN_USE: null,   // the engine's own sentence (DATA_DIR_IN_USE_TEXT)
@@ -1183,20 +1185,25 @@ function mobilePreviewView(st) {
 }
 const MOBILE_REQUESTS = {
   hello: async () => { const { release, ...list } = await node('montclip/mobile-projects'); await releaseMedia(release); return list; },
-  open: (m) => node('montclip/mobile-open', { session: mobileTask(m) }),
-  cut: (m) => node('montclip/mobile-cut', { session: mobileTask(m), expectedProject: String(m.project || ''), from: Number(m.from), to: Number(m.to),
-    baseRevision: m.baseRevision, key: m.requestId }),
-  undo: (m) => node('montclip/mobile-undo', { session: mobileTask(m), expectedProject: String(m.project || '') }),
-  redo: (m) => node('montclip/mobile-undo', { session: mobileTask(m), expectedProject: String(m.project || ''), redo: true }),
+  open: async (m) => { const { release, ...view } = await node('montclip/mobile-open', { session: mobileTask(m) }); await releaseMedia(release); return view; },
+  cut: () => { throw Object.assign(new Error('mobile editing is disabled'), { code: 'EDIT_DISABLED' }); },
+  undo: () => { throw Object.assign(new Error('mobile undo is disabled'), { code: 'EDIT_DISABLED' }); },
+  redo: () => { throw Object.assign(new Error('mobile redo is disabled'), { code: 'EDIT_DISABLED' }); },
   seek: (m) => node('montclip/mobile-seek', { session: mobileTask(m), t: Number(m.t) }),
   'preview-start': async (m) => mobilePreviewView(await node('montclip/mobile-preview-start', { session: mobileTask(m), expectedProject: String(m.project || ''), start: Number(m.start) })),
   'preview-status': async (m) => {
     const session = mobileTask(m);
-    let st = await node('montclip/mobile-preview-status', { session });
+    const { release, ...st0 } = await node('montclip/mobile-preview-status', { session });
+    await releaseMedia(release);
+    let st = st0;
     if (st.status === 'made') st = await depositPreview(session, st);
     return mobilePreviewView(st);
   },
-  'export-start': async (m) => mobileExportView(await node('montclip/mobile-export-start', { session: mobileTask(m), expectedProject: String(m.project || ''), preset: String(m.preset || '') })),
+  'preview-release': async (m) => {
+    const r = await node('montclip/mobile-preview-release', { session: mobileTask(m) });
+    return { released: await releaseMedia(r.release) };
+  },
+  'export-start': async (m) => mobileExportView(await node('montclip/mobile-export-start', { session: mobileTask(m), expectedProject: String(m.project || ''), preset: m.preset == null ? '' : String(m.preset) })),
   'export-status': async (m) => mobileExportView(await node('montclip/mobile-export-status', { session: mobileTask(m) })),
   'export-cancel': (m) => node('montclip/mobile-export-cancel', { session: mobileTask(m) }),
 };
@@ -1210,7 +1217,7 @@ function mobileError(type, err) {
   return { ok: false, code, message: MOBILE_TEXT.OTHER };
 }
 const mobileAnswered = new Map();
-mobileChannel.onmessage = async (e) => {
+if (mobileChannel) mobileChannel.onmessage = async (e) => {
   const m = e.data || {};
   if (m.answer || typeof m.requestId !== 'string' || !MOBILE_ID.test(m.requestId)) return;
   if (mobileAnswered.has(m.requestId)) { const a = mobileAnswered.get(m.requestId); if (a) mobileChannel.postMessage(a); return; }
