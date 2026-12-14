@@ -516,18 +516,13 @@ const METHODS = {
     note({ event: "mobile-cut", revision: receipt.revision });
     return { cut: range, ...(await mobileView(p)) };
   },
-  /* Undo / redo. With this task's editor open on the computer it is the editor's own stack (one stack for everyone,
-     as montclip_undo). Without it: the version saved before the phone's cut is restored — only while the project is
-     still at the revision that cut left it at; the engine keeps what was there as a version, which is the way back. */
+  /* Undo / redo of the phone's own cut, and of nothing else: the version saved before that cut is restored — only
+     while the project is still at the revision that cut left it at; the engine keeps what was there as a version,
+     which is the way back (redo). It never runs the open editor's own undo stack: that stack is the computer's, the
+     page may not have taken in the phone's cut yet, and its newest entry may be an edit the phone never saw. An open
+     editor takes the restored project in like any other edit made outside it. */
   async "montclip/mobile-undo"(p) {
     const kind = p.redo === true ? "redo" : "undo", other = kind === "undo" ? "redo" : "undo";
-    const r = await api("POST", "/api/ui/command", { cmd: kind, session: p.session, project: p.project });
-    if (r.status === 200) {
-      mobileStore.forget(p.project);
-      note({ event: "mobile-" + kind, via: "editor" });
-      return { via: "editor", ...(await mobileView(p)) };
-    }
-    if (!(r.body && r.body.code === "NO_EDITOR")) throw Object.assign(new Error("the editor did not " + kind), { code: "EDITOR_REFUSED" });
     const step = mobileStore.top(kind, p.project);
     if (!step) throw Object.assign(new Error("nothing to " + kind), { code: kind === "undo" ? "NOTHING_TO_UNDO" : "NOTHING_TO_REDO" });
     const doc = await readDoc();
