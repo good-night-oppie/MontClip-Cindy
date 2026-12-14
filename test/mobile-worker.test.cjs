@@ -130,12 +130,12 @@ test("phone requests on the real worker: two same-length nickname projects, disa
   assert.equal(listRes.preview, false);
   assert.deepEqual(await rpc("montclip/mobile-preview-setting", {}), { on: false, release: [] });
   assert.equal(await refused("montclip/mobile-preview-start", { session: S1, start: 0 }), "PREVIEW_OFF");
-  assert.deepEqual(await rpc("montclip/mobile-preview-setting", { on: true }), { on: true, release: [] });
+  assert.deepEqual(await rpc("montclip/mobile-preview-setting", { on: true }), { on: true, release: [], nextExpiryAt: null });
   assert.equal((await rpc("montclip/mobile-projects", {})).preview, true);
   assert.equal((await rpc("montclip/mobile-preview-status", { session: S1 })).status, "none");
   // Simulate release on leaving page
-  assert.deepEqual(await rpc("montclip/mobile-preview-release", { session: S1 }), { released: 0, release: [] });
-  assert.deepEqual(await rpc("montclip/mobile-preview-setting", { on: false }), { on: false, release: [] });
+  assert.deepEqual(await rpc("montclip/mobile-preview-release", { session: S1 }), { released: 0, release: [], nextExpiryAt: null });
+  assert.deepEqual(await rpc("montclip/mobile-preview-setting", { on: false }), { on: false, release: [], nextExpiryAt: null });
   assert.equal((await rpc("montclip/mobile-preview-status", { session: S1 })).status, "off");
   assert.equal(await refused("montclip/mobile-preview-start", { session: S1, start: 0 }), "PREVIEW_OFF");
   assert.equal(await refused("montclip/mobile-preview-kept", { session: S1, job: "x_late", hash: "abcdef0123456789", ext: ".mp4" }), "BAD_REQUEST");
