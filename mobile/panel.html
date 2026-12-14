@@ -1,1 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MontClip</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<main id="list" class="screen">
+  <h1>MontClip</h1>
+  <p class="lead">在手机上看预览、拖时间线、剪掉一段、让电脑导出。剪辑在你的电脑上进行，电脑要开着 Cindy。</p>
+  <p class="empty" id="listEmpty" hidden>还没有项目。在电脑的 Cindy 任务里跟 AI 说「打开剪辑器」，项目就会出现在这里。</p>
+  <ul class="projects" id="projects"></ul>
+  <button type="button" class="quiet" id="reload">重新读取</button>
+</main>
 
+<main id="editor" class="screen" hidden>
+  <header class="bar">
+    <button type="button" class="quiet" id="back" aria-label="回到项目列表">‹ 项目</button>
+    <h2 id="title"></h2>
+  </header>
+
+  <section class="monitor" aria-label="预览">
+    <video id="video" playsinline webkit-playsinline preload="auto"></video>
+    <div class="cover" id="cover">
+      <p id="coverText"></p>
+      <div class="meter" id="previewMeter" hidden><i></i></div>
+      <button type="button" class="primary" id="makePreview">生成预览</button>
+    </div>
+  </section>
+
+  <section class="transport">
+    <button type="button" id="play" aria-label="播放" disabled>▶</button>
+    <output id="clock" aria-live="off">0:00.0 / 0:00.0</output>
+    <span class="grow"></span>
+    <button type="button" class="quiet" id="zoomOut" aria-label="缩小时间线">−</button>
+    <button type="button" class="quiet" id="zoomIn" aria-label="放大时间线">＋</button>
+  </section>
+
+  <section class="timeline" id="timeline" role="slider" tabindex="0" aria-label="时间线，左右拖动定位" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+    <div class="ruler" id="ruler"></div>
+    <div class="tracks" id="tracks"></div>
+    <div class="sample" id="sampleBand" hidden></div>
+    <div class="range" id="range" hidden></div>
+    <div class="playhead" id="playhead"></div>
+  </section>
+  <p class="hint" id="timelineHint"></p>
+
+  <section class="row" aria-label="剪切">
+    <button type="button" id="markIn">标入点</button>
+    <button type="button" id="markOut">标出点</button>
+    <button type="button" class="danger" id="cut" disabled>删掉这一段</button>
+  </section>
+  <p class="hint" id="marks"></p>
+  <section class="row" aria-label="撤销">
+    <button type="button" id="undo">撤销</button>
+    <button type="button" id="redo">重做</button>
+  </section>
+
+  <section class="export" aria-label="导出">
+    <div class="row">
+      <label class="pick">清晰度
+        <select id="preset">
+          <option value="youtube">1080p</option>
+          <option value="web">720p</option>
+        </select>
+      </label>
+      <button type="button" class="primary" id="export">导出 MP4</button>
+      <button type="button" class="quiet" id="cancelExport" hidden>停止导出</button>
+    </div>
+    <div class="meter" id="exportMeter" hidden><i></i></div>
+    <p class="hint" id="exportText"></p>
+  </section>
+</main>
+
+<p class="status" id="status" role="status" aria-live="polite"></p>
+<script src="panel-model.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>
