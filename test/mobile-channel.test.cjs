@@ -8,11 +8,12 @@ const MAIN = fs.readFileSync(path.join(ROOT, "main.js"), "utf8");
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "ghost.json"), "utf8"));
 const PAGE = ["panel.html", "panel.css", "panel.js", "panel-model.js"].map((f) => [f, fs.readFileSync(path.join(ROOT, "mobile", f), "utf8")]);
 
-function host(methods) {
-  const calls = [], sent = [], channels = new Map();
+function host(methods, opts = {}) {
+  const calls = [], sent = [], channels = new Map(), timers = [], intervals = [];
+  const defaultSend = async (m) => { sent.push(m); return m.kind === "deposit_media" ? { ok: true, hash: "abcdef0123456789", ext: ".mp4", bytes: 6, url: "cindy-media://blobs/abcdef0123456789.mp4" } : { ok: true, released: true }; };
   const cindy = {
     onHostMessage() {},
-    send: async (m) => { sent.push(m); return m.kind === "deposit_media" ? { ok: true, hash: "abcdef0123456789", ext: ".mp4", bytes: 6, url: "cindy-media://blobs/abcdef0123456789.mp4" } : { ok: true, released: true }; },
+    send: opts.onSend ? async (m) => { sent.push(m); return opts.onSend(m); } : defaultSend,
     node: { async request(r) {
       calls.push({ method: r.method, params: r.params });
       const fn = methods[r.method];
@@ -22,8 +23,13 @@ function host(methods) {
     } },
   };
   class BC { constructor(name) { this.name = name; this.out = []; channels.set(name, this); } postMessage(m) { this.out.push(m); } }
+  const fakeSetTimeout = (fn, ms, ...a) => {
+    if (ms === 1000) { timers.push({ fn: () => fn(...a), ms }); return { unref() {} }; }
+    return setTimeout(fn, Math.min(ms, 2), ...a);
+  };
+  const fakeSetInterval = (fn, ms, ...a) => { intervals.push({ fn: () => fn(...a), ms }); return { unref() {} }; };
   vm.runInNewContext(MAIN, { cindy, BroadcastChannel: BC, console: { warn() {}, log() {}, error() {} },
-    setTimeout: (fn, ms, ...a) => setTimeout(fn, Math.min(ms, 2), ...a), clearTimeout, setInterval, clearInterval, Date, Promise, JSON, Math, URL, Object, Map, Number, String });
+    setTimeout: fakeSetTimeout, clearTimeout, setInterval: fakeSetInterval, clearInterval, Date, Promise, JSON, Math, URL, Object, Map, Number, String });
   const phone = channels.get("montclip-mobile");
   let n = 0;
   const ask = async (type, body, id) => {
@@ -32,7 +38,8 @@ function host(methods) {
     await phone.onmessage({ data: Object.assign({ requestId, type }, body) });
     return phone.out.slice(before);
   };
-  return { ask, calls, sent, channels, phone };
+  const flush = () => new Promise((r) => setImmediate(r));
+  return { ask, calls, sent, channels, phone, timers, intervals, flush };
 }
 
 test("the manifest gives the phone one channel of its own and a page that exists", () => {
@@ -208,4 +215,98 @@ test("evicted preview hashes returned by preview-start or preview-kept are relea
     h.sent.filter((m) => m.kind === "release_media").map((m) => m.hash),
     ["evicted000001", "replaced00001", "evicted000002"],
   );
+});
+
+test("abnormal disconnect + 24h fake clock (no new actions), release failure retry & accurate count, and host restart compensation", async (t) => {
+  const os = require("node:os");
+  const mobile = require(path.join(ROOT, "node", "mobile.cjs"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "montclip-sweep-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const storeFile = path.join(dir, "cindy-mobile.json");
+
+  // 1) Abnormal disconnect: preview deposited at t=0, phone disappears, zero new requests until t + 24h
+  let fakeNow = Date.UTC(2026, 11, 14, 10, 0, 0);
+  const store = mobile.createMobileStore({ file: storeFile });
+  store.allowPreview(true);
+  store.set("previews", "task-idle", {
+    job: "j_idle", project: "p_idle", storedAt: fakeNow,
+    media: { hash: "idlehash000001", ext: ".mp4", job: "j_idle" },
+  });
+
+  // First release attempt fails ({ ok: false }), second succeeds ({ ok: true })
+  let releaseAttempts = 0;
+  const h1 = host({
+    "montclip/mobile-preview-sweep": async () => {
+      store.sweepPreviews(["task-idle"], ["p_idle"], fakeNow);
+      return { release: store.pendingReleases() };
+    },
+    "montclip/mobile-preview-released": async (p) => ({ remaining: store.ackReleased(p.hashes).length }),
+    "montclip/mobile-preview-release": async () => ({ released: 0, release: store.pendingReleases() }),
+  }, {
+    onSend: async (m) => {
+      if (m.kind !== "release_media") return { ok: true };
+      releaseAttempts++;
+      if (releaseAttempts === 1) return { ok: false, errorCode: "TEMP_ERROR" }; // fail first time
+      return { ok: true, released: true };
+    },
+  });
+
+  assert.equal(h1.intervals.length, 1, "periodic sweep timer is registered");
+  assert.equal(h1.intervals[0].ms, 15 * 60 * 1000, "periodic sweep runs every 15 minutes");
+
+  // Advance 12h: still under 24h, nothing released
+  fakeNow += 12 * 60 * 60 * 1000;
+  h1.intervals[0].fn();
+  await h1.flush(); await h1.flush();
+  assert.equal(releaseAttempts, 0, "under 24h, periodic sweep does not release");
+
+  // Advance to 24h with ZERO phone requests: periodic sweep fires, release_media fails -> NOT counted, stays queued
+  fakeNow += 12 * 60 * 60 * 1000;
+  h1.intervals[0].fn();
+  await h1.flush(); await h1.flush();
+  assert.equal(releaseAttempts, 1, "at 24h with zero user actions, periodic sweep attempts release_media");
+  assert.deepEqual(store.pendingReleases(), ["idlehash000001"], "failed release_media stays in persistent pendingReleases");
+
+  // Even a direct preview-release while failing reports released: 0 (never counts a failed request as released)
+  const [failRes] = await host({
+    "montclip/mobile-preview-release": async () => ({ released: 1, release: ["failhash000002"] }),
+    "montclip/mobile-preview-released": async () => ({ remaining: 1 }),
+  }, {
+    onSend: async () => { throw new Error("host offline"); },
+  }).ask("preview-release", { session: "task-x" });
+  assert.equal(failRes.ok, true);
+  assert.equal(failRes.released, 0, "a throwing release_media is counted as 0, never as 1");
+
+  // Next periodic tick retries and succeeds -> ackReleased removes hash from disk
+  h1.intervals[0].fn();
+  await h1.flush(); await h1.flush();
+  assert.equal(releaseAttempts, 2);
+  assert.deepEqual(store.pendingReleases(), [], "confirmed release_media(ok:true) clears pendingReleases");
+
+  // 2) Host offline & restart compensation: disk has an expired (>24h) preview + a previously failed pending hash
+  store.set("previews", "task-offline", {
+    job: "j_off", project: "p_off", storedAt: fakeNow,
+    media: { hash: "offlinehash001", ext: ".mp4", job: "j_off" },
+  });
+  store.queueRelease(["failedprev0001"]);
+  fakeNow += 30 * 60 * 60 * 1000; // host was offline for 30 hours
+
+  // Fresh simulated host boot (new store instance reading same file, no user/phone action)
+  const storeAfterRestart = mobile.createMobileStore({ file: storeFile });
+  const h2 = host({
+    "montclip/mobile-preview-sweep": async () => {
+      storeAfterRestart.sweepPreviews(["task-offline"], ["p_off"], fakeNow);
+      return { release: storeAfterRestart.pendingReleases() };
+    },
+    "montclip/mobile-preview-released": async (p) => ({ remaining: storeAfterRestart.ackReleased(p.hashes).length }),
+  });
+  assert.equal(h2.timers.length, 1, "startup compensation sweep timer is scheduled on host boot");
+  h2.timers[0].fn();
+  await h2.flush(); await h2.flush();
+  assert.deepEqual(
+    h2.sent.filter((m) => m.kind === "release_media").map((m) => m.hash).sort(),
+    ["failedprev0001", "offlinehash001"],
+    "host restart startup sweep compensates both expired >24h preview and previously failed pending hash",
+  );
+  assert.deepEqual(storeAfterRestart.pendingReleases(), [], "pendingReleases is empty after restart compensation");
 });
