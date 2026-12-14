@@ -1170,7 +1170,8 @@ function depositPreview(session, st) {
     // switched off, or the task moved on, while it was being stored: it is not kept
     try { kept = await node('montclip/mobile-preview-kept', { session, job: st.job, hash: String(r.hash), ext }); }
     catch (e) { await releaseMedia([String(r.hash)]); throw e; }
-    await releaseMedia(kept.release ? [kept.release] : []);
+    const rel = Array.isArray(kept.release) ? kept.release : (kept.release ? [kept.release] : []);
+    await releaseMedia(rel);
     return { ...st, status: 'ready', media: { hash: String(r.hash), ext } };
   })().finally(() => mobileDeposits.delete(session));
   mobileDeposits.set(session, run);
@@ -1190,7 +1191,11 @@ const MOBILE_REQUESTS = {
   undo: () => { throw Object.assign(new Error('mobile undo is disabled'), { code: 'EDIT_DISABLED' }); },
   redo: () => { throw Object.assign(new Error('mobile redo is disabled'), { code: 'EDIT_DISABLED' }); },
   seek: (m) => node('montclip/mobile-seek', { session: mobileTask(m), t: Number(m.t) }),
-  'preview-start': async (m) => mobilePreviewView(await node('montclip/mobile-preview-start', { session: mobileTask(m), expectedProject: String(m.project || ''), start: Number(m.start) })),
+  'preview-start': async (m) => {
+    const { release, ...st } = await node('montclip/mobile-preview-start', { session: mobileTask(m), expectedProject: String(m.project || ''), start: Number(m.start) });
+    await releaseMedia(release);
+    return mobilePreviewView(st);
+  },
   'preview-status': async (m) => {
     const session = mobileTask(m);
     const { release, ...st0 } = await node('montclip/mobile-preview-status', { session });
