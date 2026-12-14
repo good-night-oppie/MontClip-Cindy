@@ -19,28 +19,26 @@ const FIXTURE = (mode) => `
   const MODE = ${JSON.stringify(mode)};
   addEventListener("error", (e) => navigator.sendBeacon("/log", "page error: " + e.message + " @" + e.lineno));
   addEventListener("unhandledrejection", (e) => navigator.sendBeacon("/log", "page rejection: " + (e.reason && e.reason.message)));
-  const C = { rev: 3, dur: 12, undo: [], redo: [], exportAt: MODE === "resume" ? 0.6 : null, exportAsked: 0, preview: null, ids: [], dropped: 0, seeks: [], nav: [] };
+  const C = { rev: 3, dur: 12, undo: [], redo: [], exportAt: MODE === "resume" ? 0.6 : null, exportAsked: 0, preview: null, released: 0, ids: [], dropped: 0, seeks: [], nav: [] };
   window.__computer = C;
-  const view = () => ({ session: "task-1", project: "p_1", name: "合成演示", revision: C.rev, fps: 30, duration: C.dur, tracks: ["V1", "A1"],
-    clips: [{ id: "c1", track: "V1", start: 0, duration: C.dur, kind: "video", name: "sample.mp4" }, { id: "c2", track: "A1", start: 0, duration: C.dur, kind: "audio", name: "sample.mp4" }],
-    clipsTotal: 2, editorOpen: MODE === "resume", steps: { undo: C.undo.length, redo: C.redo.length } });
+  const view = () => ({ session: "task-1", project: "p_1", code: "MC-1A2B3C", revision: C.rev, fps: 30, duration: C.dur, tracks: ["V1", "A1"],
+    clips: [{ id: "c1", index: 1, track: "V1", start: 0, duration: C.dur, kind: "video" }, { id: "c2", index: 2, track: "A1", start: 0, duration: C.dur, kind: "audio" }],
+    clipsTotal: 2, editorOpen: MODE === "resume", previewAllowed: MODE !== "resume", editEnabled: false, steps: { undo: 0, redo: 0 } });
   const answers = {
-    hello: () => ({ projects: [{ task: "task-1", name: "合成演示", active: true, modified: "2026-12-14T08:23:11.000Z", duration: C.dur, clips: 2 }] }),
+    hello: () => ({ projects: [{ task: "task-1", code: "MC-1A2B3C", active: true, modified: "2026-12-14T08:23:11.000Z", duration: C.dur, clips: 2 }] }),
     open: () => view(),
-    cut: (m) => {
-      if (m.baseRevision !== C.rev) return { ok: false, code: "STALE", message: "电脑上刚改过这个项目。" };
-      C.undo.push(C.dur); C.redo = []; C.dur = Math.round((C.dur - (m.to - m.from)) * 1000) / 1000; C.rev++;
-      return Object.assign({ cut: { from: m.from, to: m.to } }, view());
-    },
-    undo: () => { if (!C.undo.length) return { ok: false, code: "NOTHING_TO_UNDO", message: "没有可以撤销的手机剪切。" }; C.redo.push(C.dur); C.dur = C.undo.pop(); C.rev++; return Object.assign({ via: "version" }, view()); },
-    redo: () => { if (!C.redo.length) return { ok: false, code: "NOTHING_TO_REDO", message: "没有可以重做的手机剪切。" }; C.undo.push(C.dur); C.dur = C.redo.pop(); C.rev++; return Object.assign({ via: "version" }, view()); },
+    cut: () => ({ ok: false, code: "EDIT_DISABLED", message: "手机剪切、撤销和重做在写入端保护通过前暂时停用；请在电脑剪辑器里操作。" }),
+    undo: () => ({ ok: false, code: "EDIT_DISABLED", message: "手机剪切、撤销和重做在写入端保护通过前暂时停用；请在电脑剪辑器里操作。" }),
+    redo: () => ({ ok: false, code: "EDIT_DISABLED", message: "手机剪切、撤销和重做在写入端保护通过前暂时停用；请在电脑剪辑器里操作。" }),
     seek: (m) => { C.seeks.push(m.t); return { synced: true }; },
     "preview-start": (m) => { C.preview = { job: "x_p", start: m.start > C.dur - 1 ? 0 : m.start, end: C.dur, revision: C.rev, polls: 0 }; return { job: "x_p", start: C.preview.start, end: C.preview.end, revision: C.rev, status: "running", progress: 0 }; },
     "preview-status": () => {
+      if (MODE === "resume") return { status: "off" };
       const p = C.preview; if (!p) return { status: "none" };
       const base = { job: p.job, start: p.start, end: p.end, revision: p.revision };
       return ++p.polls < 2 ? Object.assign(base, { status: "running", progress: 0.5 }) : Object.assign(base, { status: "ready", progress: 1, src: "/media/abcdef0123456789.mp4" });
     },
+    "preview-release": () => { C.released++; C.preview = null; return { released: 1 }; },
     "export-start": (m) => { C.exportAsked++; C.preset = m.preset; if (C.exportAt != null && C.exportAt < 1) return { job: "x_e", status: "running", progress: C.exportAt, files: [], already: true }; C.exportAt = 0; return { job: "x_e", status: "running", progress: 0, files: [], already: false }; },
     "export-status": () => {
       if (C.exportAt == null) return { status: "none" };
@@ -103,20 +101,15 @@ const SCENARIO = (mode) => `
       $("play").click();
       await wait(() => $("video").currentTime > 0.4 && /^0:0(6\.[4-9]|[7-9])/.test(clock()), "the sample plays from the playhead"); o.playingClock = clock(); o.paused = $("video").paused;
       $("play").click(); await wait(() => $("video").paused, "pause"); o.pausedOk = $("video").paused;
-      touch(0.25); $("markIn").click(); touch(0.5); o.cutDisabledOneMark = $("cut").disabled; $("markOut").click();
-      o.marks = $("marks").textContent; o.rangeShown = !$("range").hidden; o.cutDisabled = $("cut").disabled;
-      $("cut").click(); await wait(() => / \\/ 0:09\\.0/.test(clock()), "the cut"); o.clockCut = clock(); o.statusCut = $("status").textContent;
-      o.coverCut = $("coverText").textContent; o.playDisabledCut = $("play").disabled; o.marksAfter = $("marks").textContent;
-      $("undo").click(); await wait(() => / \\/ 0:12\\.0/.test(clock()), "undo"); o.clockUndo = clock(); o.playDisabledUndo = $("play").disabled;
-      $("redo").click(); await wait(() => / \\/ 0:09\\.0/.test(clock()), "redo"); o.clockRedo = clock();
-      $("undo").click(); await wait(() => / \\/ 0:12\\.0/.test(clock()), "undo again"); o.undoDisabled = $("undo").disabled; o.redoDisabled = $("redo").disabled;
+      o.editDisabled = $("cut").disabled && $("markIn").disabled && $("markOut").disabled && $("undo").disabled && $("redo").disabled;
+      o.marks = $("marks").textContent;
       $("zoomIn").click(); o.zoomedTicks = $("ruler").textContent; $("zoomOut").click();
       $("preset").value = "web"; C.hold = true; $("export").click();
       await wait(() => /导出… 0%/.test($("exportText").textContent), "export starts"); o.exportStart = $("exportText").textContent; o.preset = C.preset; o.cancelShown = !$("cancelExport").hidden;
       $("export").click(); o.exportAsked = C.exportAsked;
       C.hold = false; await wait(() => /导出好了/.test($("exportText").textContent), "export ends"); o.exportDone = $("exportText").textContent; o.layoutEnd = layout();
       o.ids = C.ids.length; o.uniqueIds = new Set(C.ids).size; o.idShape = C.ids.every((x) => /^[A-Za-z0-9_-]{8,64}$/.test(x));
-      $("back").click(); await wait(() => !$("list").hidden, "back to the list"); o.backToList = !$("list").hidden; o.draftAfterBack = C.draft;
+      $("back").click(); await wait(() => !$("list").hidden && C.released > 0, "back to the list releases preview"); o.backToList = !$("list").hidden; o.draftAfterBack = C.draft; o.released = C.released;
     } catch (e) { o.error = String(e && e.stack || e); }
     done();
   }, 0));
@@ -163,37 +156,32 @@ const fits = (l, width, what) => {
   assert.deepEqual(l.small, [], what + ": a touch target under 44 px"); assert.deepEqual(l.cut, [], what + ": a control is off the screen");
 };
 
-test("phone page at 320 px: list, open, touch seek, play the sample, cut, undo, redo, export", { skip: !browser && "Chrome/Edge unavailable", timeout: 70000 }, async (t) => {
+test("phone page at 320 px: list by code, open, touch seek, play the sample, edits disabled, export, release on back", { skip: !browser && "Chrome/Edge unavailable", timeout: 70000 }, async (t) => {
   const o = await run(t, "flow", 320);
   assert.equal(o.error, undefined, o.error); assert.deepEqual(o.steps, [], JSON.stringify(o));
   assert.equal(o.helloIds[0], o.helloIds[1], "a request that got no answer is sent again with the same id");
-  assert.equal(o.list.length, 1); assert.match(o.list[0], /合成演示/); assert.match(o.list[0], /2 段 · 0:12/);
+  assert.equal(o.list.length, 1); assert.match(o.list[0], /MC-1A2B3C/); assert.match(o.list[0], /2 段 · 0:12/);
   fits(o.listLayout, 320, "list"); fits(o.layout, 320, "editor"); fits(o.layoutEnd, 320, "editor after export");
-  assert.equal(o.title, "合成演示"); assert.equal(o.clock0, "0:00.0 / 0:12.0"); assert.equal(o.clips, 2);
+  assert.equal(o.title, "MC-1A2B3C"); assert.equal(o.clock0, "0:00.0 / 0:12.0"); assert.equal(o.clips, 2);
   assert.match(o.cover0, /还没有预览/); assert.equal(o.playDisabled0, true);
   assert.equal(o.clockTouch, "0:06.0 / 0:12.0", "a touch in the middle of the timeline puts the playhead there");
   assert.equal(o.videoSrc, "blob:", "the sample plays from memory, as the phone app's page rules need"); assert.equal(o.playDisabled1, false);
   assert.match(o.playingClock, /^0:06\.[4-9]|^0:0[7-9]/, "the clock follows the video: " + o.playingClock); assert.equal(o.paused, false); assert.equal(o.pausedOk, true);
-  assert.equal(o.cutDisabledOneMark, true); assert.equal(o.cutDisabled, false); assert.equal(o.rangeShown, true);
-  assert.match(o.marks, /入点 0:03\.0 · 出点 0:06\.0/);
-  assert.equal(o.clockCut, "0:03.0 / 0:09.0", "three seconds are gone and the playhead is where the cut was");
-  assert.match(o.statusCut, /剪掉了 0:03\.0 – 0:06\.0/); assert.match(o.coverCut, /时间线改过了/); assert.equal(o.playDisabledCut, true, "the old sample is not played as the new timeline");
-  assert.equal(o.marksAfter, "");
-  assert.equal(o.clockUndo, "0:03.0 / 0:12.0"); assert.equal(o.clockRedo, "0:03.0 / 0:09.0");
-  assert.equal(o.undoDisabled, true); assert.equal(o.redoDisabled, false);
-  assert.match(o.exportStart, /电脑正在导出… 0%/); assert.equal(o.preset, "web"); assert.equal(o.cancelShown, true);
+  assert.equal(o.editDisabled, true, "cut/undo/redo/marks are disabled until write-side protection passes");
+  assert.match(o.marks, /暂时停用/);
+  assert.equal(o.exportStart, /电脑正在导出… 0%/); assert.equal(o.preset, "web"); assert.equal(o.cancelShown, true);
   assert.equal(o.exportAsked, 1, "a second tap while it runs does not start another export");
   assert.match(o.exportDone, /导出好了：1 个文件/);
   assert.equal(o.idShape, true); assert.equal(o.uniqueIds, o.ids - 1, "only the lost request was repeated");
-  assert.equal(o.backToList, true); assert.equal(o.draftAfterBack, null);
+  assert.equal(o.backToList, true); assert.equal(o.draftAfterBack, null); assert.ok(o.released >= 1, "returning to list releases preview");
 });
 
-test("phone page at 390 px, dark: opened again on another client, the running export is still shown", { skip: !browser && "Chrome/Edge unavailable", timeout: 70000 }, async (t) => {
+test("phone page at 390 px, dark: preview off shows reason and switch location, running export resumes", { skip: !browser && "Chrome/Edge unavailable", timeout: 70000 }, async (t) => {
   const o = await run(t, "resume", 390);
   assert.equal(o.error, undefined, o.error); assert.deepEqual(o.steps, [], JSON.stringify(o));
   assert.equal(o.clock, "0:04.0 / 0:12.0", "the playhead is where it was left");
   assert.match(o.exportText, /电脑正在导出… 60%/); assert.equal(o.cancelShown, true); assert.equal(o.exportDisabled, true);
-  assert.match(o.hint, /电脑上的剪辑器开着/); assert.deepEqual(o.nav, [true, "合成演示"]);
+  assert.match(o.hint, /电脑上的剪辑器开着/); assert.deepEqual(o.nav, [true, "MC-1A2B3C"]);
   assert.equal(o.bg, "rgb(28, 28, 30)"); assert.equal(o.fg, "rgb(242, 242, 240)");
   fits(o.layout, 390, "editor");
   assert.deepEqual(o.seeks, [6], "with the editor open on the computer a seek is passed on");
