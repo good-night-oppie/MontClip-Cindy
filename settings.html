@@ -1,1 +1,20 @@
-
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MontClip 设置</title>
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<label class="row">
+  <input type="checkbox" id="phonePreview" disabled>
+  <span>
+    <b>允许把预览小样送到手机</b>
+    <span class="hint">打开后，在 Cindy 手机端的 MontClip 里点「生成预览」，电脑会做一段最多 30 秒的小样（画面加声音），存进 Cindy 的媒体库，再经 Cindy 的设备连接送到手机。默认关闭。关掉时，已经存下的小样会一并删除。时间线、剪切和导出不受这个开关影响，成片始终留在电脑上。</span>
+  </span>
+</label>
+<p class="status" id="status" role="status"></p>
+<script src="settings.js"></script>
+</body>
+</html>
