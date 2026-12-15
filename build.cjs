@@ -32,7 +32,7 @@ fs.writeFileSync(path.join(DIST, 'main.js'), gated.main);
 fs.writeFileSync(path.join(DIST, 'ghost.json'), JSON.stringify(gated.manifest, null, 2) + '\n');
 for (const d of ["assets", "embed"]) fs.cpSync(path.join(__dirname, d), path.join(DIST, d), { recursive: true });
 fs.mkdirSync(path.join(DIST, "node"), { recursive: true });
-for (const f of ["worker.cjs", "lib.cjs", "asr-install.cjs", "asr-runtime.json", "audition.cjs"]) fs.copyFileSync(path.join(__dirname, "node", f), path.join(DIST, "node", f));
+for (const f of ["worker.cjs", "lib.cjs", "mobile.cjs", "asr-install.cjs", "asr-runtime.json", "audition.cjs"]) fs.copyFileSync(path.join(__dirname, "node", f), path.join(DIST, "node", f));
 // The plugin's own commit too, so an installed package says exactly which MontClip-Cindy build it is (Deja, 2026-11-07:
 // Europa's 0.5.1-preview.4 was an uncommitted author copy and its SOURCE.json named only the engine). `dirty` is true when
 // tracked plugin files (outside engine/ and dist/) differ from that commit.
