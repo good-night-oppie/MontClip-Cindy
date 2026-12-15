@@ -204,6 +204,7 @@ function copyButton(box, problem) {
       }
       ticket = t.ticket;
       project = t.project;
+      if (t.mobileCode && typeof showMobileCode === 'function') showMobileCode(t.mobileCode);
     }
     if (seq !== placing) return;
     if (!frame) {
@@ -350,6 +351,28 @@ function copyButton(box, problem) {
     channel.addEventListener('message', (e) => { const m = e.data || {}; if (m.type === 'show-problem') showProblem(m); });
     document.getElementById('problemClose').addEventListener('click', () => { problemBox.hidden = true; });
     ask('problem', { session }).then((r) => { if (r && r.shown) showProblem(r.shown); });
+  }
+
+  const mobileBar = document.getElementById('mobileBar');
+  const mobileCodeEl = document.getElementById('mobileCode');
+  const mobilePreviewToggle = document.getElementById('mobilePreviewToggle');
+  function showMobileCode(code) {
+    if (!mobileBar || !mobileCodeEl || !code) return;
+    mobileCodeEl.textContent = '手机代号：' + code;
+    mobileBar.hidden = false;
+  }
+  if (mobileBar && mobilePreviewToggle) {
+    ask('mobile-preview-setting').then((r) => {
+      if (r && !r.error) { mobilePreviewToggle.checked = r.on === true; mobilePreviewToggle.disabled = false; mobileBar.hidden = false; }
+    });
+    mobilePreviewToggle.addEventListener('change', async () => {
+      const want = mobilePreviewToggle.checked;
+      mobilePreviewToggle.disabled = true;
+      const r = await ask('mobile-preview-setting', { on: want });
+      mobilePreviewToggle.disabled = false;
+      if (r && !r.error) mobilePreviewToggle.checked = r.on === true;
+      else mobilePreviewToggle.checked = !want;
+    });
   }
 
   async function boot() {
