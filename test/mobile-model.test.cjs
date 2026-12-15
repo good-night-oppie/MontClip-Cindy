@@ -64,7 +64,7 @@ test("previewFile reads only a finished preview job's own file in the previews f
   fs.writeFileSync(path.join(previews, "p1.mp4"), Buffer.alloc(1000, 7));
   fs.writeFileSync(path.join(dir, "secret.txt"), "no");
   const ok = mobile.previewFile({ status: "done", preview: true, src: "/previews/p1.mp4?v=1" }, previews);
-  assert.equal(ok.bytes, 1000); assert.equal(path.dirname(ok.file), previews);
+  assert.equal(ok.bytes, 1000); assert.equal(path.dirname(ok.file), fs.realpathSync.native(previews));
   for (const job of [
     { status: "done", preview: false, src: "/previews/p1.mp4" },
     { status: "running", preview: true, src: "/previews/p1.mp4" },
