@@ -61,13 +61,14 @@ test("simulated old host (0.1.122, no mobile channel): main.js loads cleanly, de
   assert.equal(sent.filter((m) => m.kind === "deposit_media").length, 0, "zero media deposits on old host");
 });
 
-test("offline manifest selection matrix: 0.1.180 single package does not deliver desktop fixes to 0.1.122 clients", () => {
-  assert.equal(draftManifest.minCindyVersion, "0.1.180", "draft keeps 0.1.180 baseline and does not falsely lower it");
-  assert.equal(draftManifest.version, "0.6.0", "new permission uses a new version");
-  // Single-package scenario: only 0.5.5 (0.1.122) and draft 0.6.0 (0.1.180)
+test("offline manifest selection matrix: PR A keeps 0.1.122 manifest untouched; 0.1.180 single package does not deliver desktop fixes to 0.1.122 clients", () => {
+  assert.equal(draftManifest.minCindyVersion, "0.1.122", "PR A keeps desktop 0.1.122 baseline untouched");
+  assert.equal("mobile" in draftManifest, false, "PR A declares no mobile entry in ghost.json");
+  assert.equal("cindy" in draftManifest, false, "PR A declares no cindy.media permission in ghost.json");
+  // Single-package scenario: only 0.5.5 (0.1.122) and planned PR B 0.6.0 (0.1.180)
   const singleTrack = [
     { version: "0.5.5", minCindyVersion: "0.1.122", desktopFix: false, mobile: false },
-    { version: draftManifest.version, minCindyVersion: draftManifest.minCindyVersion, desktopFix: true, mobile: true },
+    { version: "0.6.0", minCindyVersion: "0.1.180", desktopFix: true, mobile: true },
   ];
   assert.equal(selectMarketplaceRelease(singleTrack, "0.1.122").version, "0.5.5", "0.1.122 stays on 0.5.5 and misses desktopFix in 0.6.0");
   assert.equal(selectMarketplaceRelease(singleTrack, "0.1.179").version, "0.5.5", "0.1.179 stays on 0.5.5 and misses desktopFix in 0.6.0");
