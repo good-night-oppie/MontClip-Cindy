@@ -9,10 +9,12 @@ const { spawn } = require("node:child_process");
 const ROOT = path.resolve(__dirname, "..");
 const SAMPLE = path.join(ROOT, "engine", "examples", "sample", "montclip-sample-synthetic-live-room.mp4");
 
-function fixture(t) {
+function fixture(t, opts) {
   const dir = fs.mkdtempSync(path.join(ROOT, ".mobile-test-"));
+  const appDir = (opts && opts.appDir) || path.join(ROOT, "engine");
+  if (opts && typeof opts.seed === "function") opts.seed(dir);
   const child = spawn(process.execPath, [path.join(ROOT, "node/worker.cjs")], {
-    env: { ...process.env, MONTCLIP_CINDY_APP: path.join(ROOT, "engine"), MONTCLIP_CINDY_DATA: dir, MONTCLIP_CINDY_CONFIG: path.join(dir, "config"),
+    env: { ...process.env, MONTCLIP_CINDY_APP: appDir, MONTCLIP_CINDY_DATA: dir, MONTCLIP_CINDY_CONFIG: path.join(dir, "config"),
       MONTCLIP_CINDY_PORT: "0", MONTCLIP_NO_FS_WATCH: "1" },
     stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
   });
@@ -139,4 +141,55 @@ test("phone requests on the real worker: two same-length nickname projects, disa
   assert.equal((await rpc("montclip/mobile-preview-status", { session: S1 })).status, "off");
   assert.equal(await refused("montclip/mobile-preview-start", { session: S1, start: 0 }), "PREVIEW_OFF");
   assert.equal(await refused("montclip/mobile-preview-kept", { session: S1, job: "x_late", hash: "abcdef0123456789", ext: ".mp4" }), "BAD_REQUEST");
+});
+
+test("session-less mobile-preview-sweep and mobile-preview-released run on real worker without starting engine or throwing NO_SUCH_TASK", async (t) => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const T0 = 1_700_000_000_000;
+  // Point MONTCLIP_CINDY_APP at an empty dir (no server/server.js) so any accidental start() would fail immediately.
+  const emptyApp = fs.mkdtempSync(path.join(ROOT, ".mobile-noapp-"));
+  t.after(() => fs.rmSync(emptyApp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+
+  const { rpc, dir } = fixture(t, {
+    appDir: emptyApp,
+    seed(dataDir) {
+      fs.writeFileSync(path.join(dataDir, "sessions.json"), JSON.stringify({ "phone-task-live": "p_live01" }));
+      fs.writeFileSync(path.join(dataDir, "cindy-mobile.json"), JSON.stringify({
+        allowPreview: true,
+        undo: {},
+        redo: {},
+        exports: {},
+        previews: {
+          "phone-task-live": { job: "j_live", project: "p_live01", storedAt: T0, media: { hash: "deadbeef01", ext: ".mp4", job: "j_live" } },
+          "phone-task-gone": { job: "j_gone", project: "p_gone01", storedAt: T0, media: { hash: "deadbeef02", ext: ".mp4", job: "j_gone" } },
+        },
+        pendingReleases: ["cafebabe01"],
+      }));
+    },
+  });
+
+  // 1. Sweep without session before 24h: sweeps orphan task preview, keeps live preview, does not boot engine.
+  const s1 = await rpc("montclip/mobile-preview-sweep", { now: T0 + 1000 });
+  assert.deepEqual([...s1.release].sort(), ["cafebabe01", "deadbeef02"]);
+  assert.equal(s1.nextExpiryAt, T0 + DAY);
+
+  // 2. Partial ack without session: only confirmed hash is removed; failed hash stays queued for retry.
+  const r1 = await rpc("montclip/mobile-preview-released", { hashes: ["cafebabe01"] });
+  assert.equal(r1.remaining, 1);
+
+  // 3. Sweep without session at exact 24h boundary: expires the live preview too, still without booting engine.
+  const s2 = await rpc("montclip/mobile-preview-sweep", { now: T0 + DAY });
+  assert.deepEqual([...s2.release].sort(), ["deadbeef01", "deadbeef02"]);
+  assert.equal(s2.nextExpiryAt, null);
+
+  // 4. Ack all released hashes without session: pendingReleases becomes empty on disk.
+  const r2 = await rpc("montclip/mobile-preview-released", { hashes: ["deadbeef01", "deadbeef02"] });
+  assert.equal(r2.remaining, 0);
+
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, "cindy-mobile.json"), "utf8"));
+  assert.deepEqual(saved.pendingReleases, []);
+  assert.deepEqual(saved.previews, {});
+
+  const s3 = await rpc("montclip/mobile-preview-sweep", { now: T0 + DAY + 1000 });
+  assert.deepEqual(s3, { release: [], nextExpiryAt: null });
 });

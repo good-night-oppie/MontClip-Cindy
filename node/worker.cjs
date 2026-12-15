@@ -659,6 +659,13 @@ function mobileExport(job) {
 let taskOperations = Promise.resolve();
 /* Which phone requests open the task's project first (and so wait their turn with every other task operation). */
 const MOBILE_BOUND = ["montclip/mobile-open", "montclip/mobile-cut", "montclip/mobile-undo", "montclip/mobile-preview-start", "montclip/mobile-export-start"];
+/* Phone/maintenance RPCs that carry no task session and must not boot the engine just to read or sweep store state. */
+const MOBILE_NO_SESSION = new Set([
+  "montclip/mobile-projects",
+  "montclip/mobile-preview-setting",
+  "montclip/mobile-preview-sweep",
+  "montclip/mobile-preview-released",
+]);
 function dispatch(method, params) {
   const long = method === 'montclip/call' && ['montclip_transcribe', 'montclip_captions', 'montclip_songs', 'montclip_highlights'].includes(params.name);
   let project;
@@ -667,7 +674,7 @@ function dispatch(method, params) {
     if (p.session && method === 'montclip/call' && p.name === 'montclip_projects' &&
         (p.arguments?.taskId || ['new', 'open', 'duplicate'].includes(p.arguments?.action)))
       return taskProjects(p);
-    if (method.startsWith('montclip/mobile-') && method !== 'montclip/mobile-projects' && method !== 'montclip/mobile-preview-setting') {
+    if (method.startsWith('montclip/mobile-') && !MOBILE_NO_SESSION.has(method)) {
       await start();
       const want = mobile.SESSION_RE.test(String(p.session || '')) ? binder.map()[p.session] : null;
       const list = want ? (await api('GET', '/api/projects')).body || {} : {};
