@@ -141,7 +141,8 @@ function api(method, urlPath, body, opts) {
       let data = "";
       res.setEncoding("utf8");
       res.on("data", (d) => { data += d; });
-      res.on("end", () => { let j = null; try { j = JSON.parse(data); } catch { j = { raw: data }; } resolve({ status: res.statusCode, body: j }); });
+      res.on("error", reject);
+      res.on("end", () => { let j = null; try { j = JSON.parse(data); } catch { j = { raw: data }; } resolve({ status: res.statusCode, body: j, project: res.headers["x-fablecut-project"] }); });
     });
     req.on("error", reject);
     req.setTimeout((opts && opts.timeoutMs) || 20000, () => req.destroy(new Error("the MontClip engine did not answer")));
@@ -184,6 +185,11 @@ async function boot() {
     if (!up) await new Promise((r) => setTimeout(r, 100));
   }
   if (!up) throw new Error("the MontClip engine did not start");
+  // An empty request contains no action or project. The guarded route rejects it before any write.
+  started.mobileCut = await api("POST", "/api/mobile-cut", {}, { timeoutMs: 2000 }).then(
+    (r) => r.status === 400 && r.body?.code === "INVALID_MOBILE_CUT",
+    () => false,
+  );
   const mcp = require(path.join(APP, "server", "mcp-server.js"));
   const browser = require(path.join(APP, "server", "export-jobs.js")).findBrowser() || null;
   Object.assign(started, { tools: mcp.TOOLS, callTool: mcp.callTool, envFilled, browser, ffmpeg: ffmpegState() });
@@ -514,13 +520,11 @@ const METHODS = {
     mobileStore.sweepPreviews(Object.keys(binder.map()));
     return { ...(await mobileView(p)), release: mobileStore.pendingReleases(), nextExpiryAt: mobileStore.nextExpiryAt() };
   },
-  /* Mobile cut / undo / redo are disabled until write-side protection (#480 / #125) is signed off (PG 7694285284,
-     Deja 7693800424). Neither the desktop undo stack nor unconditional version restore is ever called. */
-  async "montclip/mobile-cut"() {
-    throw Object.assign(new Error("mobile editing is disabled pending write-side protection"), { code: "EDIT_DISABLED" });
+  async "montclip/mobile-cut"(p) {
+    return mobileEdit(p, "cut");
   },
-  async "montclip/mobile-undo"() {
-    throw Object.assign(new Error("mobile undo/redo is disabled pending write-side protection"), { code: "EDIT_DISABLED" });
+  async "montclip/mobile-undo"(p) {
+    return mobileEdit(p, p.redo === true ? "redo" : "undo");
   },
   /* Move the open editor's playhead too (nothing to move when it is closed: the phone keeps its own playhead). */
   async "montclip/mobile-seek"(p) {
@@ -635,6 +639,56 @@ const METHODS = {
 };
 
 const mobileStore = mobile.createMobileStore({ file: path.join(DATA, "cindy-mobile.json") });
+// The embedded engine retains only the latest inverse. Keep its receipt inside the worker.
+let mobileInverse = null;
+async function mobileEdit(p, action) {
+  const engine = started;
+  const inverse = mobileInverse?.session === p.session ? mobileInverse : null;
+  if (inverse) mobileInverse = null;
+  const fail = (code) => Object.assign(new Error(code), { code });
+  if (!engine.mobileCut) throw fail("EDIT_DISABLED");
+  if (!p.expectedProject || p.expectedProject !== p.project) throw fail("PROJECT_CHANGED");
+  if (!Number.isSafeInteger(p.baseRevision) || p.baseRevision < 0 || p.baseRevision === Number.MAX_SAFE_INTEGER) {
+    throw fail("BAD_REQUEST");
+  }
+  const current = await api("GET", "/api/project");
+  if (current.status !== 200 || !current.body || typeof current.body !== "object") throw fail("NO_PROJECT");
+  if (current.project !== p.project) throw fail("PROJECT_CHANGED");
+  if ((current.body.revision ?? 0) !== p.baseRevision) throw fail("STALE_REVISION");
+
+  let request;
+  if (action === "cut") {
+    if (!Number.isFinite(p.from) || !Number.isFinite(p.to) || p.from < 0 || p.to <= p.from) throw fail("BAD_REQUEST");
+    request = { action, project: current.project, expectedRevision: p.baseRevision, from: p.from, to: p.to };
+  } else {
+    if (inverse?.engine !== engine || inverse.next.project !== p.project ||
+        inverse.next.action !== action || inverse.next.expectedRevision !== p.baseRevision) throw fail("CUT_MISMATCH");
+    request = inverse.next;
+  }
+
+  // After submission the engine may have written even if its response is lost.
+  mobileInverse = null;
+  const response = await api("POST", "/api/mobile-cut", request);
+  if (response.status === 403 || response.status === 404) throw fail("EDIT_DISABLED");
+  if (response.status !== 200) {
+    const code = response.body?.code;
+    throw fail(typeof code === "string" && /^[A-Z][A-Z_0-9]*$/.test(code) ? code : "MOBILE_EDIT_FAILED");
+  }
+  const { project, revision, next } = response.body || {};
+  const nextAction = action === "undo" ? "redo" : "undo";
+  if (project !== p.project || revision !== p.baseRevision + 1 || !next ||
+      Object.keys(next).length !== 5 || next.project !== project || next.expectedRevision !== revision ||
+      next.action !== nextAction || typeof next.cutId !== "string" || !next.cutId ||
+      !Number.isSafeInteger(next.version) || next.version < 1 ||
+      (action !== "cut" && next.cutId !== request.cutId)) throw fail("MOBILE_EDIT_FAILED");
+
+  const refreshed = await api("GET", "/api/project");
+  if (refreshed.status !== 200 || refreshed.project !== project || !refreshed.body) throw fail("NO_PROJECT");
+  if (refreshed.body.revision !== revision) throw fail("STALE_REVISION");
+  mobileInverse = { session: p.session, engine, next };
+  try { return await mobileView(p, refreshed); }
+  catch (error) { mobileInverse = null; throw error; }
+}
 async function readDoc() {
   const r = await api("GET", "/api/project");
   if (r.status !== 200 || !r.body || typeof r.body !== "object") throw Object.assign(new Error("the project could not be read"), { code: "NO_PROJECT" });
@@ -644,9 +698,21 @@ async function editorOpen(p) {
   try { return (await api("POST", "/api/ui/command", { cmd: "state", session: p.session, project: p.project })).status === 200; }
   catch { return false; }
 }
-async function mobileView(p, doc) {
-  return { session: p.session, project: p.project, ...mobile.timelineView(doc || await readDoc(), p.project), editorOpen: await editorOpen(p),
-    ffmpeg: ffmpegState(), browser: !!started.browser, previewAllowed: mobileStore.previewAllowed(), editEnabled: false, steps: { undo: 0, redo: 0 } };
+async function mobileView(p, current = null) {
+  current ||= await api("GET", "/api/project");
+  if (current.status !== 200 || !current.body || typeof current.body !== "object") {
+    mobileInverse = null;
+    throw Object.assign(new Error("the project could not be read"), { code: "NO_PROJECT" });
+  }
+  const revision = current.body.revision ?? 0;
+  const editEnabled = started.mobileCut === true && current.project === p.project &&
+    Number.isSafeInteger(revision) && revision >= 0 && revision < Number.MAX_SAFE_INTEGER;
+  if (mobileInverse && (!editEnabled || mobileInverse.engine !== started || mobileInverse.session !== p.session ||
+      mobileInverse.next.project !== p.project || mobileInverse.next.expectedRevision !== revision)) mobileInverse = null;
+  const action = mobileInverse?.next.action;
+  return { session: p.session, project: p.project, ...mobile.timelineView(current.body, p.project), editorOpen: await editorOpen(p),
+    ffmpeg: ffmpegState(), browser: !!started.browser, previewAllowed: mobileStore.previewAllowed(), editEnabled,
+    steps: { undo: action === "undo" ? 1 : 0, redo: action === "redo" ? 1 : 0 } };
 }
 /** An export job for the phone: status, progress and how many files — never a path or a file name. */
 function mobileExport(job) {
@@ -705,7 +771,14 @@ function dispatch(method, params) {
     return METHODS[method](p);
   };
   if (!['montclip/bind', 'montclip/call', 'montclip/ui', 'montclip/export-start', 'montclip/editor-ticket', ...MOBILE_BOUND].includes(method)) return run();
-  const result = taskOperations.then(run);
+  const result = taskOperations.then(async () => {
+    try { return await run(); }
+    catch (error) {
+      if ((method === "montclip/mobile-cut" || method === "montclip/mobile-undo") &&
+          mobileInverse?.session === params.session) mobileInverse = null;
+      throw error;
+    }
+  });
   taskOperations = result.catch(() => {});
   if (!long) return result;
   // Only submission/binding holds the queue. Waiting for this same task happens outside it.
