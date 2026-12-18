@@ -30,6 +30,17 @@ The second shell around the one MontClip engine (the repository root). The first
   `MONTCLIP_EMBED_TOKEN`. The frame's first load carries the token once (`/?host=cindy&token=…`); the engine answers
   with an HttpOnly cookie and sends the frame on without the token. The worker's own calls send
   `X-MontClip-Session`. Everything else gets 403. The token never goes into a tool result.
+- **The phone editor (#125, ADR-006).** Cindy's phone app shows `mobile/panel.html` (`ghost.json` `mobile.panel`) from the
+  plugin's row on the phone; the computer must be on with Cindy running. The page is not the editor: it lists the tasks
+  that have a project, draws the timeline as blocks (no clip, file or caption names), moves a playhead by touch, plays a
+  quick sample (up to 30 s from the playhead, made by the engine's preview export and stored with Cindy through
+  `cindy.media: ["deposit"]` — off until 「允许把预览小样送到手机」 is turned on in the plugin's settings at the computer,
+  `settings.html`; turning it off releases the stored samples), cuts IN–OUT out of the
+  timeline (the engine's `extract`; a version is saved first, and undo restores it — never the editor's own undo stack) and
+  starts a 1080p / 720p MP4 export on the computer, whose progress it shows again after the phone app or the client
+  changes. It talks only on its own channel, `montclip-mobile`, with a fixed list of requests (`MOBILE_REQUESTS` in
+  `main.js`); it is never given the editor's address, its token, a path or a tool. With Cindy running elevated on
+  Windows and the editor tab closed, the sample and the export are refused (`EXPORT_ELEVATED_CINDY`).
 - **The panel.** 文稿 lists the timeline's captions (else its titles) by time, marks the one being shown and moves
   the editor to a line on click (or Enter: each line is a button). 属性 shows the selected clip, read-only. The panel
   and the editor are pages of the same engine origin in Cindy's plugin partition and talk over
@@ -89,6 +100,9 @@ Cindy itself (installs go through Deja first).
 - [ ] The ffmpeg banner: download with progress, installed, export works (spike: 14 s, sha256 matched).
 - [ ] The plugin's own `montclip_export` (called directly): the system folder dialog, progress on the chat card, the file in the folder.
 - [ ] The status card's 「在这个任务里打开剪辑器」 and the main view's 「在任务中打开」 (`focus:true` after a real click).
+- [ ] The phone editor on a paired phone: MontClip is listed, the project opens, a sample plays, a cut and its undo show
+      on the computer too, an export finishes and its progress is still there after switching apps (#125; headless:
+      `test/mobile-page-chromium.test.cjs`).
 - [ ] The Windows app already open: the editor tab says 「MontClip 桌面版正在用这些项目…」 with 重试.
 
 ## Develop
