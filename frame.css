@@ -36,3 +36,9 @@ iframe.engine { flex: 1 1 auto; min-height: 0; width: 100%; border: 0; backgroun
 #problem .copybox { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 #problem .copybox .note { font-size: 11px; color: var(--text-secondary, #6b6b66); }
 #problem button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border-default, #d4d4cf); background: transparent; color: inherit; cursor: pointer; }
+/* Desktop MontClip panel bar: stable mobile project code + audio/video preview switch (PG #125, QQ #125) */
+#mobileBar { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px;
+  padding: 6px 12px; font-size: 12px; background: var(--surface, #f7f7f5); border-bottom: 1px solid var(--border-default, #e4e4e0); }
+#mobileBar[hidden] { display: none; }
+#mobileBar #mobileCode { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--text-secondary, #6b6b66); }
+#mobileBar .toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }

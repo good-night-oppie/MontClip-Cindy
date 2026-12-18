@@ -5,6 +5,7 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), os = require("node:os");
 const ROOT = path.resolve(__dirname, "..");
 const mobile = require(path.join(ROOT, "node", "mobile.cjs"));
+const M = require(path.join(ROOT, "mobile", "panel-model.js"));
 
 const doc = (clips, extra) => Object.assign({ name: "演示", revision: 7, width: 1280, height: 720, fps: 30, tracks: [{}, {}],
   clips: clips || [{ id: "c1", track: "V1", start: 0, duration: 8, kind: "video", name: "a.mp4" }, { id: "c2", track: "A1", start: 8, duration: 4, kind: "audio", name: "b.wav" }] }, extra);
@@ -127,6 +128,31 @@ test("the phone preview is off until it is turned on, and releases on switch-off
   assert.deepEqual(s.allowPreview(false), ["eeeeeeee5555"]);
   assert.equal(s.previewAllowed(), false);
   assert.equal(s.get("previews", "task-2"), null);
+});
+
+test("page model: clock, zoom, touch position, marks and the sample", () => {
+  assert.equal(M.clock(0), "0:00.0"); assert.equal(M.clock(65.34), "1:05.3"); assert.equal(M.clock(3725), "1:02:05.0");
+  assert.deepEqual(M.viewport(120, 1, 60), { start: 0, end: 120 });
+  assert.deepEqual(M.viewport(120, 4, 0), { start: 0, end: 30 });
+  assert.deepEqual(M.viewport(120, 4, 119), { start: 90, end: 120 });
+  assert.deepEqual(M.viewport(0, 1, 0), { start: 0, end: 1 });
+  assert.equal(M.maxZoom(1), 1); assert.ok(M.maxZoom(120) >= 32);
+  const view = M.viewport(120, 4, 60);          // 45–75
+  assert.equal(M.timeAt(160, 320, view, 120, 30), 60);
+  assert.equal(M.timeAt(-50, 320, view, 120, 30), 45);
+  assert.equal(M.timeAt(999, 320, view, 120, 30), 75);
+  { const f = M.timeAt(1, 320, { start: 0, end: 1 }, 1, 30) * 30; assert.ok(Math.abs(f - Math.round(f)) < 1e-9, "snaps to a frame"); }
+  assert.equal(M.place(0, 10, view), null);
+  assert.deepEqual(M.place(50, 10, view), { left: (5 / 30) * 100, width: (10 / 30) * 100 });
+  assert.deepEqual(M.cutRange(4, 2, 12), { from: 2, to: 4 });
+  assert.equal(M.cutRange(2, 2.01, 12), null); assert.equal(M.cutRange(null, 2, 12), null);
+  const sample = { src: "/media/x.mp4", start: 10, end: 40, revision: 7 };
+  assert.equal(M.sampleTime(12.5, sample, 7), 2.5);
+  assert.equal(M.sampleTime(45, sample, 7), null);
+  assert.equal(M.sampleTime(12.5, sample, 8), null, "a sample of an older timeline is not played as the current one");
+  assert.equal(M.percent(0.426), 43); assert.equal(M.percent(7), 100);
+  assert.ok(M.ticks(view).length >= 3 && M.ticks(view).length <= 8);
+  assert.equal(M.projectMeta({ clips: 3, duration: 12, modified: "2026-12-14T08:23:11.000Z" }), "3 段 · 0:12 · 12-14 08:23");
 });
 
 test("createMobileStore.set returns evicted preview hashes when exceeding 100 entries (no silent leak)", (t) => {
