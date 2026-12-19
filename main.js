@@ -1108,6 +1108,8 @@ channel.onmessage = async (e) => {
 const MOBILE_TEXT = {
   NO_SUCH_TASK: '这个任务的项目找不到了，可能已经删掉。回到项目列表再选一次。',
   EXPORT_RUNNING_ELSEWHERE: '电脑正在导出另一个项目，现在换过来会打断它。等它导完再打开这个项目。',
+  EXPORT_JOB_CHANGED: '导出任务已变更，这次没有停止任何导出。请核对最新进度后再操作。',
+  DESKTOP_UNSAVED_CHANGES: '电脑上还有没保存的改动，这次剪切没有写入。请先在电脑上保存，再在手机刷新后重试。',
   PROJECT_CHANGED: '这个任务换了项目。回到项目列表重新打开。',
   STALE: '电脑上刚改过这个项目，手机上看到的已经不是最新的。已经重新读取，请再剪一次。',
   STALE_REVISION: '项目刚有改动。手机正在重新读取，请确认当前时间线后再操作。',
@@ -1138,8 +1140,18 @@ function mobileFailure(code, reason, stage, progress) {
 /* plainFailure reads the engine's words only to tell which written sentence fits — except for EXPORT_AUDIO_FAILED,
    where it would say them: the phone gets the written sentence there too. */
 const mobileReason = (code, reason) => (code === 'EXPORT_AUDIO_FAILED' ? '' : reason);
-function mobileExportView(x) {
+function mobileExportArgs(m) {
+  const session = mobileTask(m);
+  if (typeof m.project !== 'string' || !m.project.trim()) {
+    throw Object.assign(new Error('project required'), { code: 'PROJECT_CHANGED' });
+  }
+  return { session, expectedProject: m.project };
+}
+function mobileExportView(x, expectedProject) {
+  // A task can be rebound while the previous project's export is still on disk.
+  if (x.status === 'none' || x.project !== expectedProject) return { status: 'none' };
   const o = { job: x.job || null, status: x.status, progress: Math.round((x.progress || 0) * 100) / 100, files: Number(x.files) || 0, already: x.already === true };
+  o.project = expectedProject;
   if (x.status === 'failed') Object.assign(o, { code: x.code || 'EXPORT_FAILED', message: mobileFailure(x.code, x.error, 'job', x.progress) });
   if (x.status === 'gone') Object.assign(o, { code: 'NO_JOB', message: plainFailure({ phase: 'failed', code: 'NO_JOB' }).error });
   return o;
@@ -1255,9 +1267,26 @@ const MOBILE_REQUESTS = {
     scheduleMobileSweep(r && r.nextExpiryAt);
     return { released: await releaseMedia(r.release) };
   },
-  'export-start': async (m) => mobileExportView(await node('montclip/mobile-export-start', { session: mobileTask(m), expectedProject: String(m.project || ''), preset: m.preset == null ? '' : String(m.preset) })),
-  'export-status': async (m) => mobileExportView(await node('montclip/mobile-export-status', { session: mobileTask(m) })),
-  'export-cancel': (m) => node('montclip/mobile-export-cancel', { session: mobileTask(m) }),
+  'export-start': async (m) => {
+    const args = mobileExportArgs(m);
+    const result = await node('montclip/mobile-export-start', { ...args, preset: m.preset == null ? '' : String(m.preset) });
+    if (result.project !== args.expectedProject) {
+      throw Object.assign(new Error('export belongs to another project'), { code: 'EXPORT_RUNNING_ELSEWHERE' });
+    }
+    return mobileExportView(result, args.expectedProject);
+  },
+  'export-status': async (m) => {
+    const args = mobileExportArgs(m);
+    return mobileExportView(await node('montclip/mobile-export-status', args), args.expectedProject);
+  },
+  'export-cancel': async (m) => {
+    const args = mobileExportArgs(m);
+    if (typeof m.job !== 'string' || !m.job.trim()) {
+      throw Object.assign(new Error('export job required'), { code: 'EXPORT_JOB_CHANGED' });
+    }
+    const result = await node('montclip/mobile-export-cancel', { ...args, job: m.job });
+    return { job: result.job, cancelling: result.cancelling === true };
+  },
 };
 /** What a failed phone request says: a code and a plain sentence. */
 function mobileError(type, err) {

@@ -610,10 +610,21 @@ const METHODS = {
      open editor tab, else headless — the engine's own queue, the same job the chat's export makes. Asked again
      while it runs, it answers with the one that is running. */
   async "montclip/mobile-export-start"(p) {
+    // dispatch has bound the project. A task can still have an export from its previous binding.
+    if (!p.project || p.expectedProject !== p.project) {
+      throw Object.assign(new Error("the task project changed"), { code: "PROJECT_CHANGED" });
+    }
     const rec = mobileStore.get("exports", p.session);
     if (rec) {
-      try { const j = await exportJob(rec.job, p.session); if (j.status === "pending" || j.status === "running") return { ...mobileExport(j), already: true }; }
-      catch (e) { if (e.code !== "NO_JOB") throw e; }
+      try {
+        const j = await exportJob(rec.job, p.session);
+        if (j.status === "pending" || j.status === "running") {
+          if (rec.project !== p.project) {
+            throw Object.assign(new Error("another project is exporting"), { code: "EXPORT_RUNNING_ELSEWHERE" });
+          }
+          return { ...mobileExport(j), project: rec.project, already: true };
+        }
+      } catch (e) { if (e.code !== "NO_JOB") throw e; }
     }
     // Reject unknown presets instead of silently falling back (QQ #125). Empty/omitted defaults to youtube.
     const rawPreset = p.preset == null ? "" : String(p.preset);
@@ -622,19 +633,34 @@ const METHODS = {
     const job = await METHODS["montclip/export-start"]({ session: p.session, project: p.project, where: "auto", preset });
     mobileStore.set("exports", p.session, { job: job.id, project: p.project, started: Date.now() });
     note({ event: "mobile-export", via: job.via });
-    return mobileExport(job);
+    return { ...mobileExport(job), project: p.project };
   },
   async "montclip/mobile-export-status"(p) {
+    // A status read must never switch the engine to another project.
+    const project = binder.map()[p.session];
     const rec = mobileStore.get("exports", p.session);
-    if (!rec) return { status: "none" };
-    try { return { ...mobileExport(await METHODS["montclip/export-job"]({ id: rec.job, session: p.session })), started: rec.started }; }
-    catch (e) { if (e.code !== "NO_JOB") throw e; return { job: rec.job, status: "gone", started: rec.started }; }
+    if (!project || project !== p.expectedProject || rec?.project !== project) return { status: "none" };
+    try {
+      const job = await METHODS["montclip/export-job"]({ id: rec.job, session: p.session });
+      return { ...mobileExport(job), project, started: rec.started };
+    } catch (e) {
+      if (e.code !== "NO_JOB") throw e;
+      return { job: rec.job, project, status: "gone", started: rec.started };
+    }
   },
   async "montclip/mobile-export-cancel"(p) {
-    const rec = mobileStore.get("exports", p.session);
-    if (!rec) return { status: "none" };
-    await METHODS["montclip/export-cancel"]({ id: rec.job, session: p.session });
-    return { job: rec.job, cancelling: true };
+    const { session, job } = p;
+    if (typeof job !== "string" || !job.trim()) {
+      throw Object.assign(new Error("export job required"), { code: "BAD_REQUEST" });
+    }
+    // The phone may still show an earlier export for the same task.
+    const project = binder.map()[session];
+    const rec = mobileStore.get("exports", session);
+    if (!project || project !== p.expectedProject || rec?.project !== project || rec.job !== job) {
+      throw Object.assign(new Error("export job changed"), { code: "EXPORT_JOB_CHANGED" });
+    }
+    await METHODS["montclip/export-cancel"]({ id: job, session });
+    return { job, cancelling: true };
   },
 };
 

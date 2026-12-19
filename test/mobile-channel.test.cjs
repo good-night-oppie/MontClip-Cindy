@@ -75,11 +75,12 @@ test("a late preview body cannot replace the new sample after pagehide and same-
   const js = PAGE.find(([name]) => name === "panel.js")[1];
   const between = (from, to) => js.slice(js.indexOf(from), js.indexOf(to, js.indexOf(from)));
   const handlers = new Map(), pending = new Map(), released = [];
+  let splitCancels = 0;
   const video = { removeAttribute() { delete this.src; }, load() {} };
   const view = { session: "task-1", project: "p_1", revision: 3, previewAllowed: true };
   const S = { active: true, timers: {}, view };
   const context = vm.createContext({
-    S, video, AbortController, clearTimeout, draw() {}, drawCover() {}, stopPlaying() {}, stopPolling() {},
+    S, video, AbortController, clearTimeout, draw() {}, drawCover() {}, stopPlaying() {}, stopPolling() {}, cancelSplit() { splitCancels++; },
     refresh() {}, pollPreview() {}, pollExport() {}, sampleAt: () => null,
     releasePreview: (session) => released.push(session),
     window: { addEventListener: (type, fn) => handlers.set(type, fn) },
@@ -92,6 +93,7 @@ test("a late preview body cannot replace the new sample after pagehide and same-
   const old = fetchSample({ job: "old", src: "/media/old", revision: 3 });
   await new Promise(setImmediate);
   handlers.get("pagehide")();
+  assert.equal(splitCancels, 1);
   assert.deepEqual(released, ["task-1"]);
   assert.equal(pending.get("/media/old").signal.aborted, true);
   assert.equal(video.src, undefined);
@@ -234,13 +236,13 @@ test("a failure reaches the phone as a code and a plain sentence, not as the err
   const h = host({
     "montclip/mobile-open": async () => { throw Object.assign(new Error("ENOENT: C:\\Users\\streamer\\MontClip-Cindy\\projects\\p_9\\project.json"), { code: "NO_SUCH_TASK" }); },
     "montclip/mobile-seek": async () => { throw Object.assign(new Error("at Object.<anonymous> (C:\\x\\worker.cjs:1:1)"), { code: "SOMETHING_NEW" }); },
-    "montclip/mobile-export-status": async () => ({ job: "x_1", status: "failed", progress: 0.4, code: "EXPORT_ELEVATED_CINDY", error: "refused: C:\\Program Files\\Cindy", files: [] }),
+    "montclip/mobile-export-status": async () => ({ project: "p_1", job: "x_1", status: "failed", progress: 0.4, code: "EXPORT_ELEVATED_CINDY", error: "refused: C:\\Program Files\\Cindy", files: [] }),
   });
   const [a] = await h.ask("open", { session: "task-1" });
   assert.equal(a.ok, false); assert.equal(a.code, "NO_SUCH_TASK"); assert.match(a.message, /项目找不到了/);
   const [b] = await h.ask("seek", { session: "task-1", t: 1 });
   assert.equal(b.code, "SOMETHING_NEW"); assert.match(b.message, /这一步没有做成/);
-  const [c] = await h.ask("export-status", { session: "task-1" });
+  const [c] = await h.ask("export-status", { session: "task-1", project: "p_1" });
   assert.equal(c.ok, true); assert.equal(c.status, "failed"); assert.equal(c.code, "EXPORT_ELEVATED_CINDY");
   assert.ok(c.message && /[\u4e00-\u9fff]/.test(c.message));
   assert.doesNotMatch(JSON.stringify([a, b, c]), /C:\\|Users|worker\.cjs|ENOENT|Program Files/);
@@ -270,10 +272,10 @@ test("a finished sample is stored with Cindy once and the phone gets its media a
 
 test("a failed job tells the phone a written sentence, never the engine's own words", async () => {
   const h = host({
-    "montclip/mobile-export-status": async () => ({ job: "x_9", status: "failed", progress: 0.2, code: "EXPORT_AUDIO_FAILED", error: "观众小明的来电.wav 的声音没有混进去" }),
+    "montclip/mobile-export-status": async () => ({ project: "p_1", job: "x_9", status: "failed", progress: 0.2, code: "EXPORT_AUDIO_FAILED", error: "观众小明的来电.wav 的声音没有混进去" }),
     "montclip/mobile-export-start": async () => { throw Object.assign(new Error("观众小明的来电.wav is still pending"), { code: "EXPORT_AUDIO_FAILED" }); },
   });
-  const [a] = await h.ask("export-status", { session: "task-1" });
+  const [a] = await h.ask("export-status", { session: "task-1", project: "p_1" });
   assert.equal(a.status, "failed"); assert.equal(a.code, "EXPORT_AUDIO_FAILED"); assert.ok(a.message);
   const [b] = await h.ask("export-start", { session: "task-1", project: "p_1", preset: "web" });
   assert.equal(b.ok, false); assert.ok(b.message);
@@ -282,17 +284,209 @@ test("a failed job tells the phone a written sentence, never the engine's own wo
 
 test("export from the phone: a preset from the list, progress, and a file count only", async () => {
   const h = host({
-    "montclip/mobile-export-start": async (p) => ({ job: "x_3", status: "running", progress: 0, files: [], preset: p.preset }),
-    "montclip/mobile-export-status": async () => ({ job: "x_3", status: "done", progress: 1, files: 1 }),
-    "montclip/mobile-export-cancel": async () => ({ job: "x_3", cancelling: true }),
+    "montclip/mobile-export-start": async (p) => ({ project: "p_1", job: "x_3", status: "running", progress: 0, files: [], preset: p.preset }),
+    "montclip/mobile-export-status": async () => ({ project: "p_1", job: "x_3", status: "done", progress: 1, files: 1 }),
+    "montclip/mobile-export-cancel": async () => ({ project: "p_1", job: "x_3", cancelling: true }),
   });
   const [a] = await h.ask("export-start", { session: "task-1", project: "p_1", preset: "youtube", folder: "C:\\Users\\streamer\\Desktop", args: ["-f"] });
   assert.equal(a.ok, true); assert.equal(a.status, "running"); assert.equal(a.job, "x_3");
   assert.deepEqual(Object.keys(h.calls[0].params).sort(), ["expectedProject", "preset", "session"], "only a task, its project and a preset go to the worker");
-  const [b] = await h.ask("export-status", { session: "task-1" });
+  const [b] = await h.ask("export-status", { session: "task-1", project: "p_1" });
   assert.equal(b.status, "done"); assert.equal(b.files, 1);
-  const [c] = await h.ask("export-cancel", { session: "task-1" });
+  const [c] = await h.ask("export-cancel", { session: "task-1", project: "p_1", job: "x_3" });
   assert.equal(c.ok, true);
+});
+
+// Exercise the channel, dispatch queue and worker methods without starting an engine.
+function exportFixture() {
+  const source = fs.readFileSync(path.join(ROOT, "node", "worker.cjs"), "utf8");
+  const jobs = new Map(), started = [], stopped = [];
+  let project = "A", record;
+  const methods = {
+    "montclip/export-start": async (p) => {
+      started.push(p.project);
+      const job = { id: "job-" + started.length, status: "running", progress: 0.3 };
+      jobs.set(job.id, job);
+      return job;
+    },
+    "montclip/export-job": async ({ id }) => jobs.get(id),
+    "montclip/export-cancel": async ({ id }) => { stopped.push(id); jobs.get(id).status = "cancelled"; },
+  };
+  const worker = vm.createContext({
+    METHODS: methods, mobile: require("../node/mobile.cjs"), start() {}, note() {},
+    binder: { map: () => ({ task: project }), bind: async () => ({ project }) },
+    api: async () => ({ body: { active: project, projects: [{ id: project }] } }),
+    mobileStore: { get: () => record, set: (_, session, value) => { record = value; } },
+    exportJob: async id => jobs.get(id),
+  });
+  const start = source.indexOf('async "montclip/mobile-export-start"');
+  const end = source.indexOf("\n};", start);
+  const dispatch = source.slice(source.indexOf("function mobileExport(job)"), source.indexOf("/* Leaving (Cindy"));
+  vm.runInContext("Object.assign(METHODS, {" + source.slice(start, end) + "});\n" + dispatch, worker);
+  const h = host(Object.fromEntries(["start", "status", "cancel"].map(action => {
+    const name = "montclip/mobile-export-" + action;
+    return [name, params => worker.dispatch(name, params)];
+  })));
+  const send = async (action, data = {}, id) => {
+    const [reply] = await h.ask("export-" + action, { session: "task", project, ...data }, id);
+    return reply;
+  };
+  return { send, started, stopped, jobs, bind: value => { project = value; } };
+}
+
+test("first export, lost reply, reopen and duplicate stop affect exactly one job", async () => {
+  const h = exportFixture();
+  assert.equal((await h.send("status")).status, "none");
+  await h.send("start", {}, "first-start"); // Drop this reply and resend the same request.
+  const first = await h.send("start", {}, "first-start");
+  assert.equal(first.ok, true);
+  assert.equal(first.project, "A");
+  assert.equal(first.job, "job-1");
+  assert.equal(first.status, "running");
+  assert.equal((await h.send("start")).already, true);
+  assert.deepEqual(h.started, ["A"]);
+  const resumed = await h.send("status");
+  assert.equal(resumed.job, first.job);
+  assert.equal(resumed.progress, 0.3);
+  const cancel = () => h.send("cancel", { job: resumed.job }, "first-stop");
+  const stopped = await cancel();
+  assert.equal(stopped.cancelling, true);
+  assert.deepEqual(await cancel(), stopped);
+  assert.deepEqual(h.stopped, [first.job]);
+});
+
+test("rebind hides the old export and rejects stale projects and job IDs", async () => {
+  const h = exportFixture();
+  const first = await h.send("start");
+  assert.equal(first.job, "job-1");
+  h.bind("B");
+  assert.equal((await h.send("status")).status, "none");
+  assert.equal((await h.send("start")).code, "EXPORT_RUNNING_ELSEWHERE");
+  assert.deepEqual(h.started, ["A"]);
+  Object.assign(h.jobs.get(first.job), { status: "done", result: { outputs: [{ ok: true, file: "fixture" }] } });
+  const hidden = await h.send("status");
+  assert.equal(hidden.status, "none");
+  assert.equal(hidden.job, undefined);
+  assert.equal(hidden.files, undefined);
+  h.bind("A");
+  assert.equal((await h.send("status")).files, 1);
+  h.bind("B");
+  const second = await h.send("start");
+  assert.equal(second.project, "B");
+  assert.equal(second.job, "job-2");
+  for (const args of [{ project: "A", job: first.job }, { project: "A", job: second.job }, { job: first.job }, {}]) {
+    const reply = await h.send("cancel", args);
+    assert.equal(reply.code, "EXPORT_JOB_CHANGED");
+    assert.match(reply.message, /没有停止/);
+  }
+  assert.deepEqual(h.stopped, []);
+  assert.equal((await h.send("cancel", { job: second.job })).cancelling, true);
+  assert.deepEqual(h.stopped, [second.job]);
+});
+
+test("a stale stop after a task rebind never reaches the replacement export", async () => {
+  const h = exportFixture();
+  h.bind("B");
+  await h.send("start");
+  assert.deepEqual(h.started, ["B"]);
+  const reply = await h.send("cancel", { project: "A", job: "previous-job" });
+  assert.deepEqual(h.stopped, []);
+  assert.equal(reply.code, "EXPORT_JOB_CHANGED");
+});
+
+test("desktop unsaved edits produce the approved phone message without leaking the engine error", async () => {
+  const h = host({
+    "montclip/mobile-cut": async () => { throw Object.assign(new Error("private draft"), { code: "DESKTOP_UNSAVED_CHANGES" }); },
+  });
+  const [reply] = await h.ask("cut", { session: "task", project: "A", baseRevision: 7, from: 1, to: 2 });
+  assert.equal(reply.code, "DESKTOP_UNSAVED_CHANGES");
+  assert.equal(reply.message, "电脑上还有没保存的改动，这次剪切没有写入。请先在电脑上保存，再在手机刷新后重试。");
+});
+
+// Run the page's real selection and request handlers with inert controls and a delayed bridge.
+function exportPage() {
+  const js = PAGE.find(([file]) => file === "panel.js")[1];
+  const section = (a, b) => {
+    const start = js.indexOf(a), end = js.indexOf(b, start);
+    assert.ok(start >= 0 && end > start, a);
+    return js.slice(start, end);
+  };
+  const controls = {}, clicks = {}, requests = [], noop = () => {};
+  const $ = id => controls[id] ??= {
+    firstElementChild: { style: {} }, classList: { toggle: noop },
+    addEventListener: (_, fn) => { clicks[id] = fn; },
+  };
+  const page = vm.createContext({
+    $, M: require("../mobile/panel-model.js"), pageHidden: false,
+    TEXT: { exporting: n => String(n), cutDone: noop }, clearTimeout, setTimeout: noop,
+    stopPlaying: noop, invalidatePreview: noop, releasePreview: noop, cancelSplit: noop,
+    show: noop, say: noop, fail: noop, draw: () => page.drawButtons(), draft: { write: noop },
+    loadList: noop, pollPreview: noop, seek: noop, tellComputer: noop,
+    ask: (type, args) => new Promise(resolve => requests.push({ type, args, resolve })),
+  });
+  vm.runInContext(section("const S = {", "const video =") +
+    section("function invalidateProject()", "async function openProject(") +
+    section("async function refresh()", "function releasePreview(") +
+    section("function leave()", "/*") + section("function drawButtons()", "function sampleAt(") +
+    section("function stopPolling()", "async function pollPreview(") +
+    section("async function change(", "/*") + section("let exportGeneration", '$("back").addEventListener') +
+    ";this.state = S;", page);
+  const view = (project, revision = 7) => ({ ok: true, session: "task", project, revision, duration: 6, editEnabled: true });
+  page.take(view("A"));
+  Object.assign(page.state, { inPoint: 1, outPoint: 2 });
+  page.drawButtons();
+  return { page, $, clicks, requests, view };
+}
+
+test("same revision on a different project clears marks and rejects late cut replies in either order", async () => {
+  for (const order of ["before", "after", "failed"]) {
+    const { page, $, clicks, requests, view } = exportPage();
+    const unchanged = page.refresh();
+    requests.shift().resolve(view("A"));
+    await unchanged;
+    assert.equal($("cut").disabled, false);
+    clicks.cut();
+    const cut = requests.shift();
+    assert.equal(cut.type, "cut");
+    assert.equal(cut.args.project, "A");
+    const refresh = page.refresh();
+    const read = requests.shift();
+    if (order === "before") { cut.resolve(view("A", 8)); await Promise.resolve(); }
+    read.resolve(view("B"));
+    await refresh;
+    if (order !== "before") cut.resolve(order === "failed" ? { ok: false, code: "PROJECT_CHANGED" } : view("A", 8));
+    await Promise.resolve();
+    assert.equal(page.state.view.project, "B");
+    assert.equal(page.state.inPoint, null);
+    assert.equal(page.state.outPoint, null);
+    assert.equal($("cut").disabled, true);
+    clicks.cut();
+    assert.equal(requests.some(r => r.type === "cut"), false);
+  }
+});
+
+test("a delayed start cannot replace the next project's progress or restore controls after leaving", async () => {
+  for (const leave of [false, true]) {
+    const { page, $, clicks, requests, view } = exportPage();
+    const pending = clicks.export();
+    const start = requests.shift();
+    assert.equal(start.type, "export-start");
+    if (leave) page.leave();
+    else {
+      page.take(view("B"));
+      const status = requests.shift();
+      assert.equal(status.type, "export-status");
+      assert.equal(status.args.project, "B");
+      status.resolve({ ok: true, project: "B", job: "new", status: "running", progress: 0.75 });
+      await Promise.resolve();
+    }
+    start.resolve({ ok: true, job: "old", status: "running", progress: 0.21 });
+    await pending;
+    assert.equal(page.state.exportPending, false);
+    assert.equal(page.state.exportJob?.job, leave ? undefined : "new");
+    assert.equal($("exportText").textContent, leave ? "" : "75");
+    assert.equal(requests.length, 0, "neither switching nor leaving cancels a background export");
+  }
 });
 
 test("evicted preview hashes returned by preview-start or preview-kept are released via release_media", async () => {
