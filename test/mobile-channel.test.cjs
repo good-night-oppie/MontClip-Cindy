@@ -65,11 +65,86 @@ test("the phone page uses only its own channel, the page bridge's fetch and file
   assert.doesNotMatch(all, /https?:\/\/|wss?:\/\/|127\.0\.0\.1|localhost|localStorage|indexedDB|XMLHttpRequest|WebSocket|document\.cookie|\beval\(/);
   const js = PAGE.find(([f]) => f === "panel.js")[1];
   // the two things it fetches: the app's own wake call, and the media address the computer answered with
-  assert.deepEqual([...js.matchAll(/\bfetch\(([^)]*)\)/g)].map((m) => m[1]), ["p.src", '"/wake"']);
+  assert.deepEqual([...js.matchAll(/\bfetch\(([^)]*)\)/g)].map((m) => m[1].split(",")[0]), ["p.src", '"/wake"']);
   const html = PAGE.find(([f]) => f === "panel.html")[1];
   for (const m of html.matchAll(/(?:src|href)="([^"]+)"/g)) assert.ok(fs.existsSync(path.join(ROOT, "mobile", m[1])), m[1]);
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)/, "no inline script");
 });
+
+test("a late preview body cannot replace the new sample after pagehide and same-session reopen", async () => {
+  const js = PAGE.find(([name]) => name === "panel.js")[1];
+  const between = (from, to) => js.slice(js.indexOf(from), js.indexOf(to, js.indexOf(from)));
+  const handlers = new Map(), pending = new Map(), released = [];
+  const video = { removeAttribute() { delete this.src; }, load() {} };
+  const view = { session: "task-1", project: "p_1", revision: 3, previewAllowed: true };
+  const S = { active: true, timers: {}, view };
+  const context = vm.createContext({
+    S, video, AbortController, clearTimeout, draw() {}, drawCover() {}, stopPlaying() {}, stopPolling() {},
+    refresh() {}, pollPreview() {}, pollExport() {}, sampleAt: () => null,
+    releasePreview: (session) => released.push(session),
+    window: { addEventListener: (type, fn) => handlers.set(type, fn) },
+    URL: { createObjectURL: (blob) => "blob:" + blob.id, revokeObjectURL() {} },
+    fetch: async (src, opts) => ({ ok: true, blob: () => new Promise((resolve) => pending.set(src, { resolve, signal: opts.signal })) }),
+  });
+  vm.runInContext(between("  let previewGeneration", "  function stopPolling") +
+    between('  window.addEventListener("pagehide"', '  window.addEventListener("resize"'), context);
+  const fetchSample = context.fetchSample;
+  const old = fetchSample({ job: "old", src: "/media/old", revision: 3 });
+  await new Promise(setImmediate);
+  handlers.get("pagehide")();
+  assert.deepEqual(released, ["task-1"]);
+  assert.equal(pending.get("/media/old").signal.aborted, true);
+  assert.equal(video.src, undefined);
+  S.view = { ...view };
+  handlers.get("pageshow")({ persisted: true });
+  const current = fetchSample({ job: "new", src: "/media/new", revision: 3 });
+  await new Promise(setImmediate);
+  pending.get("/media/new").resolve({ id: "new", type: "video/mp4" });
+  assert.equal(await current, true);
+  pending.get("/media/old").resolve({ id: "old", type: "video/mp4" });
+  assert.equal(await old, false);
+  assert.equal(video.src, "blob:new");
+  assert.equal(S.sample.job, "new");
+});
+
+for (const name of ["settings.js", "frame.js"]) {
+  test(name + " reconciles a persisted preview setting after its save reply is lost", async () => {
+    const toggle = { checked: false, disabled: true, nextElementSibling: { textContent: "Preview" },
+      addEventListener(_type, fn) { this.change = fn; } };
+    const status = {}, messages = [], timers = [];
+    const channel = { addEventListener(_type, fn) { this.reply = fn; }, removeEventListener() {},
+      postMessage(message) { messages.push(message); } };
+    const context = {
+      channel, setInterval() {}, clearInterval() {}, setTimeout(fn) { timers.push(fn); }, clearTimeout() {},
+      document: { getElementById: (id) => /phonePreview|mobilePreviewToggle/.test(id) ? toggle : status },
+      BroadcastChannel: class { constructor() { return channel; } },
+    };
+    const source = fs.readFileSync(path.join(ROOT, name), "utf8");
+    const js = name === "settings.js" ? source :
+      source.slice(source.indexOf("  function ask("), source.indexOf("  /* Cindy's light")) +
+      source.slice(source.indexOf("  const mobileBar"), source.indexOf("  async function boot()"));
+    const reply = (on) => channel.reply({ data: { reqId: messages.at(-1).reqId, answer: true, on } });
+    vm.runInNewContext(js, context);
+    reply(false);
+    await new Promise(setImmediate);
+    toggle.checked = true;
+    const save = toggle.change();
+    assert.equal(messages.at(-1).on, true);
+    const writeId = messages.at(-1).reqId;
+    timers.at(-1)();
+    await new Promise(setImmediate);
+    assert.equal(toggle.indeterminate, true);
+    assert.equal(toggle.disabled, true);
+    assert.equal(toggle.checked, true);
+    assert.notEqual(messages.at(-1).reqId, writeId);
+    assert.equal(Object.hasOwn(messages.at(-1), "on"), false);
+    reply(true);
+    await save;
+    assert.equal(toggle.checked, true);
+    assert.equal(toggle.indeterminate, false);
+    assert.equal(toggle.disabled, false);
+  });
+}
 
 test("every request the page sends is one the computer knows, and nothing else is", async () => {
   const js = PAGE.find(([f]) => f === "panel.js")[1];

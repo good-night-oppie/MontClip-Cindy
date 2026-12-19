@@ -78,6 +78,10 @@ function copyButton(box, problem) {
         channel.removeEventListener('message', onMsg); clearInterval(timer);
         resolve({ error: 'Ticket request timed out.', code: 'TASK_TICKET_TIMEOUT' });
       }, 15000);
+      if (type === 'mobile-preview-setting') deadline = setTimeout(() => {
+        channel.removeEventListener('message', onMsg); clearInterval(timer);
+        resolve({ error: 'Preview setting request timed out.' });
+      }, 30000);
     });
   }
 
@@ -362,16 +366,33 @@ function copyButton(box, problem) {
     mobileBar.hidden = false;
   }
   if (mobileBar && mobilePreviewToggle) {
-    ask('mobile-preview-setting').then((r) => {
-      if (r && !r.error) { mobilePreviewToggle.checked = r.on === true; mobilePreviewToggle.disabled = false; mobileBar.hidden = false; }
-    });
+    const label = mobilePreviewToggle.nextElementSibling;
+    const labelText = label.textContent;
+    const unknown = (message) => {
+      mobilePreviewToggle.indeterminate = true;
+      mobilePreviewToggle.disabled = true;
+      label.textContent = labelText + ' · ' + message;
+    };
+    const showSetting = (r) => {
+      if (!r || r.error || typeof r.on !== 'boolean') {
+        unknown('状态未知，重新打开面板后再试');
+        return false;
+      }
+      mobilePreviewToggle.checked = r.on;
+      mobilePreviewToggle.indeterminate = false;
+      mobilePreviewToggle.disabled = false;
+      label.textContent = labelText;
+      mobileBar.hidden = false;
+      return true;
+    };
+    unknown('正在读取…');
+    ask('mobile-preview-setting').then(showSetting);
     mobilePreviewToggle.addEventListener('change', async () => {
       const want = mobilePreviewToggle.checked;
       mobilePreviewToggle.disabled = true;
-      const r = await ask('mobile-preview-setting', { on: want });
-      mobilePreviewToggle.disabled = false;
-      if (r && !r.error) mobilePreviewToggle.checked = r.on === true;
-      else mobilePreviewToggle.checked = !want;
+      if (showSetting(await ask('mobile-preview-setting', { on: want }))) return;
+      unknown('保存结果未知，正在重新读取…');
+      showSetting(await ask('mobile-preview-setting'));
     });
   }
 

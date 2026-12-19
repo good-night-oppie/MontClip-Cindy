@@ -17,16 +17,27 @@
       send();
     });
   }
+  const unknown = (message) => {
+    box.indeterminate = true;
+    box.disabled = true;
+    say(message, true);
+  };
   const show = (a) => {
-    if (!a || a.error || typeof a.on !== 'boolean') { say('没能读到这个设置。关掉这一页再打开试一次。', true); return false; }
-    box.checked = a.on; box.disabled = false;
+    if (!a || a.error || typeof a.on !== 'boolean') {
+      unknown('状态未知。关掉这一页再打开，重新读取设置。');
+      return false;
+    }
+    box.checked = a.on; box.indeterminate = false; box.disabled = false;
     say(a.on ? '已打开。' : a.released ? '已关闭，删除了 ' + a.released + ' 份存下的小样。' : '已关闭。');
     return true;
   };
   box.addEventListener('change', async () => {
     const want = box.checked;
     box.disabled = true; say('正在保存…');
-    if (!show(await ask({ on: want }))) { box.checked = !want; box.disabled = false; }
+    if (show(await ask({ on: want }))) return;
+    unknown('保存结果未知，正在重新读取…');
+    show(await ask());
   });
+  box.indeterminate = true;
   ask().then(show);
 })();

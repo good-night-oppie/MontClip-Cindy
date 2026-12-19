@@ -123,7 +123,10 @@
       tracks: Array.isArray(a.tracks) ? a.tracks : [], clips: Array.isArray(a.clips) ? a.clips : [], clipsTotal: a.clipsTotal || 0,
       editorOpen: !!a.editorOpen, previewAllowed: a.previewAllowed === true, editEnabled: a.editEnabled === true, steps: a.steps || { undo: 0, redo: 0 } };
     if (!before || before.revision !== S.view.revision) { S.inPoint = S.outPoint = null; }
-    if (!S.view.previewAllowed) { stopPlaying(); dropSample(); S.preview = null; }
+    if (!S.view.previewAllowed || (before && (before.session !== S.view.session ||
+        before.project !== S.view.project || before.revision !== S.view.revision))) {
+      stopPlaying(); invalidatePreview();
+    }
     S.t = M.clamp(S.t, 0, S.view.duration);
     S.zoom = M.clamp(S.zoom, 1, M.maxZoom(S.view.duration));
     $("title").textContent = S.view.code;
@@ -137,7 +140,7 @@
     const a = await ask("open", { session });
     S.busy = false;
     if (!a.ok) { fail(a); return; }
-    stopPlaying(); dropSample();
+    stopPlaying(); invalidatePreview();
     S.view = null; S.t = t || 0; S.zoom = 1; S.center = 0; S.preview = null; S.exportJob = null;
     take(a);
     show("editor"); say("");
@@ -157,7 +160,7 @@
   }
   function leave() {
     const session = S.view ? S.view.session : null;
-    stopPlaying(); stopPolling(); dropSample();
+    stopPlaying(); stopPolling(); invalidatePreview();
     releasePreview(session);
     S.view = null; draft.write(null);
     loadList(null);
@@ -325,6 +328,19 @@
   video.addEventListener("ended", () => { stopPlaying(); if (S.sample) seek(S.sample.end, true); tellComputer(); });
   video.addEventListener("pause", () => { if (S.playing) stopPlaying(); });
 
+  let previewGeneration = 0, previewFetch = null, pageHidden = false;
+  function invalidatePreview() {
+    previewGeneration++;
+    if (previewFetch) previewFetch.abort();
+    previewFetch = null;
+    clearTimeout(S.timers.preview);
+    S.preview = null;
+    dropSample();
+  }
+  function previewIsCurrent(generation, view) {
+    return !pageHidden && S.active && generation === previewGeneration && S.view?.previewAllowed &&
+      S.view.session === view.session && S.view.project === view.project && S.view.revision === view.revision;
+  }
   function dropSample() {
     if (S.sample && S.sample.url) URL.revokeObjectURL(S.sample.url);
     S.sample = null;
@@ -332,34 +348,44 @@
   }
   /** The sample is media Cindy keeps for this plugin: read it through the page's own fetch and play it from memory. */
   async function fetchSample(p) {
+    const view = S.view, generation = previewGeneration;
+    if (!view || !previewIsCurrent(generation, view) || p.revision !== view.revision) return false;
     if (S.sample && S.sample.job === p.job && S.sample.src === p.src) return true;
-    const session = S.view.session;
+    if (previewFetch) previewFetch.abort();
+    const controller = new AbortController();
+    previewFetch = controller;
     S.preview = Object.assign({}, p, { status: "fetching" }); drawCover();
     try {
-      const r = await fetch(p.src);
+      const r = await fetch(p.src, { signal: controller.signal });
       if (!r.ok) throw new Error("media " + r.status);
       const blob = await r.blob();
-      if (!S.view || S.view.session !== session) return false;
+      if (!previewIsCurrent(generation, view) || previewFetch !== controller) return false;
       stopPlaying(); dropSample();
       const url = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: "video/mp4" }));
       S.sample = { job: p.job, src: p.src, url, start: p.start, end: p.end, revision: p.revision };
       video.src = url; video.load();
       S.preview = p;
-      const at = sampleAt(); if (at != null) video.addEventListener("loadedmetadata", () => { try { video.currentTime = at; } catch (e) { /* later */ } }, { once: true });
+      const at = sampleAt(); if (at != null) video.addEventListener("loadedmetadata", () => {
+        if (S.sample?.url !== url || !previewIsCurrent(generation, view)) return;
+        try { video.currentTime = at; } catch (e) { /* later */ }
+      }, { once: true });
       draw(); return true;
     } catch (e) {
+      if (!previewIsCurrent(generation, view) || previewFetch !== controller) return false;
       S.preview = { status: "failed" }; drawCover(); say(TEXT.sampleFailed, true); return false;
+    } finally {
+      if (previewFetch === controller) previewFetch = null;
     }
   }
   function stopPolling() { clearTimeout(S.timers.preview); clearTimeout(S.timers.export); S.timers.preview = S.timers.export = null; }
   async function pollPreview() {
     clearTimeout(S.timers.preview);
-    if (!S.view || !S.active) return;
-    const session = S.view.session;
-    const a = await ask("preview-status", { session }, 120000);
-    if (!S.view || S.view.session !== session) return;
+    const view = S.view, generation = previewGeneration;
+    if (!view || !previewIsCurrent(generation, view)) return;
+    const a = await ask("preview-status", { session: view.session }, 120000);
+    if (!previewIsCurrent(generation, view)) return;
     if (!a.ok) { if (S.preview && S.preview.status === "running") S.timers.preview = setTimeout(pollPreview, 4000); return; }
-    if (a.status === "off") { S.view.previewAllowed = false; S.preview = null; stopPlaying(); dropSample(); drawCover(); return; }
+    if (a.status === "off") { S.view.previewAllowed = false; stopPlaying(); invalidatePreview(); drawCover(); return; }
     if (a.status === "ready" && a.src) { await fetchSample(a); return; }
     S.preview = a;
     if (a.status === "failed") say(a.message || TEXT.sampleFailed, true);
@@ -367,10 +393,13 @@
     if (a.status === "running" || a.status === "made") S.timers.preview = setTimeout(pollPreview, 1500);
   }
   $("makePreview").addEventListener("click", async () => {
-    if (!S.view) return;
-    stopPlaying();
+    const view = S.view;
+    if (!view || !previewIsCurrent(previewGeneration, view)) return;
+    stopPlaying(); invalidatePreview();
+    const generation = previewGeneration;
     S.preview = { status: "running", progress: 0 }; drawCover(); say("");
-    const a = await ask("preview-start", { session: S.view.session, project: S.view.project, start: S.t }, 60000);
+    const a = await ask("preview-start", { session: view.session, project: view.project, start: S.t }, 60000);
+    if (!previewIsCurrent(generation, view)) return;
     if (!a.ok) { S.preview = null; drawCover(); fail(a); return; }
     S.preview = a; drawCover();
     S.timers.preview = setTimeout(pollPreview, 1200);
@@ -450,15 +479,20 @@
     try {
       mobile.onLifecycle((active) => {
         S.active = active;
-        if (!active) { stopPlaying(); stopPolling(); return; }
+        if (!active) { stopPlaying(); stopPolling(); invalidatePreview(); return; }
         if (S.view) { refresh(); pollPreview(); pollExport(); }
       });
     } catch (e) { /* older app */ }
   }
   document.addEventListener("visibilitychange", () => { if (document.hidden) stopPlaying(); });
   window.addEventListener("pagehide", () => {
-    stopPlaying(); stopPolling(); dropSample();
+    pageHidden = true;
+    stopPlaying(); stopPolling(); invalidatePreview();
     if (S.view) releasePreview(S.view.session);
+  });
+  window.addEventListener("pageshow", (event) => {
+    pageHidden = false;
+    if (event.persisted && S.view) { refresh(); pollPreview(); pollExport(); }
   });
   window.addEventListener("resize", () => { if (S.view) draw(); });
 
