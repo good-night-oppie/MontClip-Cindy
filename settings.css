@@ -1,0 +1,9 @@
+html, body { margin: 0; color: var(--text-primary, #1a1a1a); font: 13px/1.5 system-ui, sans-serif; }
+body { padding: 4px 2px; }
+.row { display: flex; gap: 10px; align-items: flex-start; }
+.row input { margin-top: 3px; flex: none; }
+.row b { display: block; font-weight: 600; }
+.hint, .status { color: var(--text-secondary, #6b6b66); }
+.status { margin: 8px 0 0 26px; min-height: 1.5em; }
+.status.error { color: var(--text-danger, #b42318); }
+input:focus-visible { outline: 2px solid var(--accent, #4b3fd6); outline-offset: 1px; }

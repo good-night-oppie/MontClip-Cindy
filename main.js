@@ -1110,6 +1110,8 @@ const MOBILE_TEXT = {
   EXPORT_RUNNING_ELSEWHERE: '电脑正在导出另一个项目，现在换过来会打断它。等它导完再打开这个项目。',
   PROJECT_CHANGED: '这个任务换了项目。回到项目列表重新打开。',
   STALE: '电脑上刚改过这个项目，手机上看到的已经不是最新的。已经重新读取，请再剪一次。',
+  STALE_REVISION: '项目刚有改动。手机正在重新读取，请确认当前时间线后再操作。',
+  CUT_MISMATCH: '这次手机剪切已不能撤销或重做，请查看当前时间线。',
   BAD_RANGE: '入点和出点要在时间线里面，而且出点要在入点后面。',
   NO_CHECKPOINT: '没能先存下一个版本，所以没有剪。再试一次。',
   CUT_REFUSED: '这一段没有剪掉，项目没有改动。可能是轨道锁住了；在电脑上看一下再试。',
@@ -1223,12 +1225,15 @@ function mobilePreviewView(st) {
     message: Object.hasOwn(MOBILE_TEXT, st.code || '') && MOBILE_TEXT[st.code] ? MOBILE_TEXT[st.code] : mobileFailure(st.code, st.error, 'job', st.progress) });
   return o;
 }
+function mobileEditArgs(m) {
+  return { session: mobileTask(m), expectedProject: typeof m.project === 'string' ? m.project : '', baseRevision: m.baseRevision };
+}
 const MOBILE_REQUESTS = {
   hello: async () => { const { release, nextExpiryAt, ...list } = await node('montclip/mobile-projects'); scheduleMobileSweep(nextExpiryAt); await releaseMedia(release); return list; },
   open: async (m) => { const { release, nextExpiryAt, ...view } = await node('montclip/mobile-open', { session: mobileTask(m) }); scheduleMobileSweep(nextExpiryAt); await releaseMedia(release); return view; },
-  cut: () => { throw Object.assign(new Error('mobile editing is disabled'), { code: 'EDIT_DISABLED' }); },
-  undo: () => { throw Object.assign(new Error('mobile undo is disabled'), { code: 'EDIT_DISABLED' }); },
-  redo: () => { throw Object.assign(new Error('mobile redo is disabled'), { code: 'EDIT_DISABLED' }); },
+  cut: (m) => node('montclip/mobile-cut', { ...mobileEditArgs(m), from: m.from, to: m.to }),
+  undo: (m) => node('montclip/mobile-undo', mobileEditArgs(m)),
+  redo: (m) => node('montclip/mobile-undo', { ...mobileEditArgs(m), redo: true }),
   seek: (m) => node('montclip/mobile-seek', { session: mobileTask(m), t: Number(m.t) }),
   'preview-start': async (m) => {
     const { release, nextExpiryAt, ...st } = await node('montclip/mobile-preview-start', { session: mobileTask(m), expectedProject: String(m.project || ''), start: Number(m.start) });

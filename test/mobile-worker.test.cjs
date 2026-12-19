@@ -52,7 +52,7 @@ function fixture(t, opts) {
 }
 const shape = (v) => JSON.stringify(v.clips.map((c) => [c.track, c.start, c.duration]));
 
-test("phone requests on the real worker: two same-length nickname projects, disabled edits, preview switch/release, unknown preset refused", async (t) => {
+test("phone requests on the real worker: project isolation, guarded edits, preview switch/release and export validation", async (t) => {
   const { rpc, refused, dir } = fixture(t);
   const S1 = "phone-task-1", S2 = "phone-task-2";
   const NICK1 = "观众昵称甲的直播片段", NICK2 = "观众昵称乙的直播片段";
@@ -104,7 +104,7 @@ test("phone requests on the real worker: two same-length nickname projects, disa
   assert.equal(first.code, t1.mobileCode);
   assert.equal("name" in first, false);
   assert.equal(first.previewAllowed, false);
-  assert.equal(first.editEnabled, false);
+  assert.equal(first.editEnabled, true);
   assert.ok(first.duration > 5, "the sample is on the timeline"); assert.equal(first.editorOpen, false);
   assert.deepEqual(first.steps, { undo: 0, redo: 0 });
   assert.doesNotMatch(JSON.stringify(first), new RegExp("观众昵称|" + path.basename(dir)), "no nickname or data folder in open view");
@@ -114,11 +114,35 @@ test("phone requests on the real worker: two same-length nickname projects, disa
   assert.notEqual(second.project, first.project);
   assert.doesNotMatch(JSON.stringify(second), /观众昵称/);
 
-  // Cut, undo, redo are disabled at the worker write entry point pending #480 write-side protection
-  assert.equal(await refused("montclip/mobile-cut", { session: S1, from: 1, to: 3, baseRevision: first.revision, key: "cut-key-0001", expectedProject: first.project }), "EDIT_DISABLED");
-  assert.equal(await refused("montclip/mobile-undo", { session: S1, baseRevision: first.revision, expectedProject: first.project }), "EDIT_DISABLED");
-  assert.equal(await refused("montclip/mobile-undo", { session: S1, baseRevision: first.revision, expectedProject: first.project, redo: true }), "EDIT_DISABLED");
-  assert.equal(shape(await rpc("montclip/mobile-open", { session: S1 })), shape(first), "disabled edits change nothing");
+  const edit = { session: S1, expectedProject: first.project };
+  const editView = await rpc("montclip/mobile-open", { session: S1 });
+  const cut = await rpc("montclip/mobile-cut", { ...edit, from: 1, to: 3, baseRevision: editView.revision });
+  assert.equal(cut.revision, editView.revision + 1);
+  assert.notEqual(shape(cut), shape(first));
+  assert.deepEqual(cut.steps, { undo: 1, redo: 0 });
+  assert.equal("next" in cut, false, "the phone never receives the engine receipt");
+  const undo = await rpc("montclip/mobile-undo", { ...edit, baseRevision: cut.revision });
+  assert.equal(undo.revision, cut.revision + 1);
+  assert.equal(shape(undo), shape(first));
+  assert.deepEqual(undo.steps, { undo: 0, redo: 1 });
+  const redo = await rpc("montclip/mobile-undo", { ...edit, baseRevision: undo.revision, redo: true });
+  assert.equal(redo.revision, undo.revision + 1);
+  assert.equal(shape(redo), shape(cut));
+  assert.deepEqual(redo.steps, { undo: 1, redo: 0 });
+
+  doc1 = JSON.parse(await call(S1, "montclip_get_project"));
+  await call(S1, "montclip_patch_project", { baseRevision: doc1.revision, ops: [
+    { op: "insert", mediaId: doc1.media[0].id, at: redo.duration, duration: 1 },
+  ] });
+  const saved = JSON.parse(await call(S1, "montclip_get_project"));
+  assert.ok(saved.revision > redo.revision, "the intervening writer advanced the revision");
+  assert.ok(saved.clips.some((clip) => !doc1.clips.some((previous) => previous.id === clip.id)),
+    "the intervening save inserted media");
+  assert.equal(await refused("montclip/mobile-undo", { ...edit, baseRevision: redo.revision }), "STALE_REVISION");
+  assert.deepEqual(JSON.parse(await call(S1, "montclip_get_project")), saved);
+  const refreshed = await rpc("montclip/mobile-open", { session: S1 });
+  assert.equal(refreshed.revision, saved.revision);
+  assert.deepEqual(refreshed.steps, { undo: 0, redo: 0 });
 
   // Unknown export preset must be rejected with BAD_REQUEST (QQ #125)
   assert.equal(await refused("montclip/mobile-export-start", { session: S1, expectedProject: first.project, preset: "unknown-preset" }), "BAD_REQUEST");

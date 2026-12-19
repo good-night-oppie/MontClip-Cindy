@@ -78,6 +78,10 @@ function copyButton(box, problem) {
         channel.removeEventListener('message', onMsg); clearInterval(timer);
         resolve({ error: 'Ticket request timed out.', code: 'TASK_TICKET_TIMEOUT' });
       }, 15000);
+      if (type === 'mobile-preview-setting') deadline = setTimeout(() => {
+        channel.removeEventListener('message', onMsg); clearInterval(timer);
+        resolve({ error: 'Preview setting request timed out.' });
+      }, 30000);
     });
   }
 
@@ -204,6 +208,7 @@ function copyButton(box, problem) {
       }
       ticket = t.ticket;
       project = t.project;
+      if (t.mobileCode && typeof showMobileCode === 'function') showMobileCode(t.mobileCode);
     }
     if (seq !== placing) return;
     if (!frame) {
@@ -350,6 +355,45 @@ function copyButton(box, problem) {
     channel.addEventListener('message', (e) => { const m = e.data || {}; if (m.type === 'show-problem') showProblem(m); });
     document.getElementById('problemClose').addEventListener('click', () => { problemBox.hidden = true; });
     ask('problem', { session }).then((r) => { if (r && r.shown) showProblem(r.shown); });
+  }
+
+  const mobileBar = document.getElementById('mobileBar');
+  const mobileCodeEl = document.getElementById('mobileCode');
+  const mobilePreviewToggle = document.getElementById('mobilePreviewToggle');
+  function showMobileCode(code) {
+    if (!mobileBar || !mobileCodeEl || !code) return;
+    mobileCodeEl.textContent = '手机代号：' + code;
+    mobileBar.hidden = false;
+  }
+  if (mobileBar && mobilePreviewToggle) {
+    const label = mobilePreviewToggle.nextElementSibling;
+    const labelText = label.textContent;
+    const unknown = (message) => {
+      mobilePreviewToggle.indeterminate = true;
+      mobilePreviewToggle.disabled = true;
+      label.textContent = labelText + ' · ' + message;
+    };
+    const showSetting = (r) => {
+      if (!r || r.error || typeof r.on !== 'boolean') {
+        unknown('状态未知，重新打开面板后再试');
+        return false;
+      }
+      mobilePreviewToggle.checked = r.on;
+      mobilePreviewToggle.indeterminate = false;
+      mobilePreviewToggle.disabled = false;
+      label.textContent = labelText;
+      mobileBar.hidden = false;
+      return true;
+    };
+    unknown('正在读取…');
+    ask('mobile-preview-setting').then(showSetting);
+    mobilePreviewToggle.addEventListener('change', async () => {
+      const want = mobilePreviewToggle.checked;
+      mobilePreviewToggle.disabled = true;
+      if (showSetting(await ask('mobile-preview-setting', { on: want }))) return;
+      unknown('保存结果未知，正在重新读取…');
+      showSetting(await ask('mobile-preview-setting'));
+    });
   }
 
   async function boot() {
