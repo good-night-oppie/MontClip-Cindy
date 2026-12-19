@@ -21,11 +21,22 @@ const FIXTURE = (mode) => `
   addEventListener("unhandledrejection", (e) => navigator.sendBeacon("/log", "page rejection: " + (e.reason && e.reason.message)));
   const C = { rev: 3, dur: 12, nextEdit: null, edits: [], exportAt: MODE === "resume" ? 0.6 : null, exportAsked: 0, preview: null, released: 0, ids: [], dropped: 0, seeks: [], nav: [] };
   window.__computer = C;
+  if (MODE === "retry") {
+    Object.assign(C, { rev: 7, dirty: true, dropped: 1, sent: [], reads: [] });
+    // Drive the page's actual timeout callback without waiting 30 seconds.
+    const timer = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => {
+      if (ms === 30000) C.expire = fn;
+      return timer(fn, ms, ...args);
+    };
+  }
   const view = () => ({ session: "task-1", project: "p_1", code: "MC-1A2B3C", revision: C.rev, fps: 30, duration: C.dur, tracks: ["V1", "A1"],
     clips: [{ id: "c1", index: 1, track: "V1", start: 0, duration: C.dur, kind: "video" }, { id: "c2", index: 2, track: "A1", start: 0, duration: C.dur, kind: "audio" }],
     clipsTotal: 2, editorOpen: MODE === "resume", previewAllowed: MODE !== "resume", editEnabled: MODE !== "resume",
     steps: { undo: Number(C.nextEdit === "undo"), redo: Number(C.nextEdit === "redo") } });
   const edit = (action, m) => {
+    if (C.dirty) return { ok: false, code: "DESKTOP_UNSAVED_CHANGES",
+      message: "电脑上还有没保存的改动，这次剪切没有写入。请先在电脑上保存，再在手机刷新后重试。" };
     if (m.project !== "p_1" || m.session !== "task-1" || m.baseRevision !== C.rev ||
         (action === "cut" ? !(m.to > m.from) : C.nextEdit !== action)) return { ok: false, code: "STALE_REVISION" };
     C.edits.push({ action, revision: m.baseRevision });
@@ -61,6 +72,15 @@ const FIXTURE = (mode) => `
     constructor(name) { if (name !== "montclip-mobile") throw new Error("PLUGIN_CHANNEL_UNAVAILABLE"); this.onmessage = null; }
     postMessage(m) {
       C.ids.push(m.requestId);
+      if (MODE === "retry") {
+        C.sent.push(m.type);
+        if (m.type === "open" && C.defer) {
+          const snapshot = view();
+          C.reads.push((overrides) => this.onmessage({ data: Object.assign(snapshot, {
+            ok: true, answer: true, requestId: m.requestId, type: m.type }, overrides) }));
+          return;
+        }
+      }
       if (m.type === "hello" && !C.dropped) { C.dropped = 1; return; }       // the first delivery is lost: the page must ask again
       const fn = answers[m.type], r = fn ? fn(m) : { ok: false, code: "BAD_REQUEST", message: "?" };
       setTimeout(() => this.onmessage && this.onmessage({ data: Object.assign({ ok: true }, r, { requestId: m.requestId, answer: true, type: m.type }) }), 30);
@@ -103,6 +123,84 @@ const SCENARIO = (mode) => `
       document.querySelector("#projects button").click();
       await wait(() => !$("editor").hidden, "the editor"); o.clock0 = clock(); o.title = $("title").textContent; o.clips = document.querySelectorAll(".clip").length;
       o.cover0 = $("coverText").textContent; o.playDisabled0 = $("play").disabled; o.layout = layout(); o.bg = getComputedStyle(document.body).backgroundColor;
+      if (o.mode === "retry") {
+        const check = (ok, why) => { if (!ok) throw Error(why); };
+        const visible = () => $("reloadEditor") && $("reloadEditor").offsetHeight > 0;
+        const mark = () => { touch(.2); $("markIn").click(); touch(.6); $("markOut").click(); };
+        const read = () => {
+          const b = $("reloadEditor");
+          check(visible() && b.textContent === "重新读取" && !b.disabled, "missing retry");
+          b.scrollIntoView({ block: "center" });
+          const r = b.getBoundingClientRect(), s = $("status").getBoundingClientRect();
+          check(r.width >= 44 && r.height >= 44 && s.top >= 0 && s.bottom <= r.top &&
+            document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b, "blocked prompt or retry");
+          const start = C.sent.length;
+          b.click();
+          check(C.sent.length === start + 1 && C.sent[start] === "open", "retry must only read");
+          check(C.reads.length === 1, "one open per click");
+          return C.reads.shift();
+        };
+        const settle = async (reply, data) => { reply(data); await Promise.resolve(); };
+        check(!visible(), "no permanent row");
+        C.defer = true;
+        mark(); $("cut").click();
+        await wait(() => C.reads.length, "automatic read after refusal");
+        await settle(C.reads.shift());
+        o.refusal = $("status").textContent;
+        C.sent.length = 0;
+        for (const key of ["Home", "End"]) {
+          $("splitter").dispatchEvent(new KeyboardEvent("keydown", { key }));
+          await settle(read());
+          check(visible() && $("status").textContent === o.refusal && C.rev === 7, "same revision");
+        }
+        await settle(read(), { ok: false, code: "FAILED", message: "read failed" });
+        check($("status").textContent === "read failed", "failure reported");
+        const late = read();
+        C.expire(); await Promise.resolve();
+        check($("status").textContent.includes("没有回应"), "timeout reported");
+        await settle(late, { revision: 99 });
+        for (const event of ["orientationchange", "pagehide", "background"]) {
+          const deliver = read();
+          if (event === "background") window.__life(false);
+          else window.dispatchEvent(new Event(event));
+          await settle(deliver, { revision: 99 });
+          check(visible() && !$("cut").disabled, "late read after " + event);
+          if (event === "pagehide") window.dispatchEvent(new Event("pageshow"));
+          if (event === "background") {
+            window.__life(true);
+            await settle(C.reads.shift());
+          }
+        }
+        C.dirty = false; C.rev = 8;
+        await settle(read());
+        check(!visible() && $("cut").disabled && !$("marks").textContent, "old marks cleared");
+        o.reads = C.sent.filter(type => !["preview-status", "export-status"].includes(type));
+        mark();
+        for (const [action, revision] of [["cut", 9], ["undo", 10], ["redo", 11]]) {
+          $(action).click();
+          await wait(() => C.rev === revision && !$(action === "undo" ? "redo" : "undo").disabled, action);
+          if (action === "cut") check($("status").textContent.length > 80 &&
+            getComputedStyle($("status")).position === "static", "long cut notice");
+        }
+        o.edits = C.edits;
+        C.dirty = true;
+        mark(); $("cut").click();
+        await wait(() => C.reads.length, "second refusal");
+        await settle(C.reads.shift());
+        const old = read(), newer = read();
+        await settle(newer, { project: "Q", code: "Q" });
+        await settle(old);
+        check($("title").textContent === "Q" && !visible() && $("cut").disabled, "late previous project");
+        window.__life(true); await settle(C.reads.shift());
+        mark(); $("cut").click();
+        await wait(() => C.reads.length, "refusal before leaving");
+        await settle(C.reads.shift());
+        const abandoned = read();
+        $("back").click(); await settle(abandoned, { code: "late" });
+        check($("editor").hidden && $("title").textContent !== "late" && C.rev === 11, "late after leaving");
+        o.height = innerHeight;
+        return done();
+      }
       touch(0.5); o.clockTouch = clock();
       $("makePreview").click();
       await wait(() => $("cover").hidden && $("video").readyState >= 1, "the sample is on the phone");
@@ -139,7 +237,7 @@ function page(mode) {
     .replace('<script src="panel.js"></script>', "<script>(() => {" + SCENARIO(mode) + "})();</script><script>" + read("panel.js") + "</script>");
 }
 
-function run(t, mode, width) {
+function run(t, mode, width, height = 760) {
   return new Promise((resolve, reject) => {
     let obs = null, child = null;
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "montclip-mobile-page-"));
@@ -150,7 +248,7 @@ function run(t, mode, width) {
       if (req.url === "/wake") { res.setHeader("Content-Type", "application/json"); res.end('{"ok":true}'); return; }
       if (req.url === "/media/abcdef0123456789.mp4") { res.setHeader("Content-Type", "video/mp4"); res.end(fs.readFileSync(SAMPLE)); return; }
       if (req.url.startsWith("/page")) { res.setHeader("Content-Type", "text/html;charset=utf-8"); res.end(page(mode)); return; }
-      if (req.url === "/") { res.setHeader("Content-Type", "text/html;charset=utf-8"); res.end('<!doctype html><body style="margin:0"><iframe src="/page" style="border:0;width:' + width + 'px;height:760px"></iframe>'); return; }
+      if (req.url === "/") { res.setHeader("Content-Type", "text/html;charset=utf-8"); res.end('<!doctype html><body style="margin:0"><iframe src="/page" style="border:0;width:' + width + 'px;height:' + height + 'px"></iframe>'); return; }
       res.statusCode = 404; res.end();
     });
     const stop = () => {
@@ -163,7 +261,7 @@ function run(t, mode, width) {
     };
     server.listen(0, "127.0.0.1", () => {
       child = spawn(browser, ["--headless=new", "--mute-audio", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
-        "--autoplay-policy=no-user-gesture-required", "--user-data-dir=" + profile, "--window-size=800,800", "http://127.0.0.1:" + server.address().port + "/"], { stdio: "ignore" });
+        "--autoplay-policy=no-user-gesture-required", "--user-data-dir=" + profile, "--window-size=900,800", "http://127.0.0.1:" + server.address().port + "/"], { stdio: "ignore" });
       const timer = setTimeout(() => { clearInterval(poll); stop(); reject(new Error("headless browser timed out: " + mode)); }, 50000);
       const poll = setInterval(() => { if (!obs) return; clearInterval(poll); clearTimeout(timer); stop(); resolve(obs); }, 50);
       t.after(() => { clearInterval(poll); clearTimeout(timer); stop(); });
@@ -207,3 +305,16 @@ test("phone page at 390 px, dark: preview off shows reason and switch location, 
   assert.match(o.whileAway, /60%/, "nothing is asked while the page is in the background");
   assert.match(o.afterBack, /导出好了/);
 });
+
+for (const [width, height] of [[320, 568], [844, 390]]) {
+  test("phone read-only retry after refusal at " + width + "x" + height, { skip: !browser && "Chrome/Edge unavailable", timeout: 70000 }, async (t) => {
+    const o = await run(t, "retry", width, height);
+    assert.equal(o.error, undefined, o.error);
+    assert.deepEqual(o.steps, []);
+    fits(o.layout, width, "editor"); assert.equal(o.height, height);
+    assert.equal(o.refusal, "电脑上还有没保存的改动，这次剪切没有写入。请先在电脑上保存，再在手机刷新后重试。");
+    // pagehide releases the preview once. Resuming the phone also reads the current project.
+    assert.deepEqual(o.reads, [...Array(6).fill("open"), "preview-release", ...Array(3).fill("open")]);
+    assert.deepEqual(o.edits, [{ action: "cut", revision: 8 }, { action: "undo", revision: 9 }, { action: "redo", revision: 10 }]);
+  });
+}

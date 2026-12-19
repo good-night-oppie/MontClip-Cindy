@@ -23,7 +23,7 @@
     sampleFailed: "预览没有传到手机上。再点一次「生成预览」。",
     hintEditor: "电脑上的剪辑器开着：拖动这里，那边的播放头会跟着走。",
     hintNoEditor: "拖动时间线定位。＋ / − 放大缩小。",
-    cutDone: (a, b) => "剪掉了 " + M.clock(a) + " – " + M.clock(b) + "。点「撤销」可以恢复。",
+    cutDone: (a, b) => "剪掉了 " + M.clock(a) + " – " + M.clock(b) + "。刚剪掉的这段可以立即撤销。电脑上的剪辑服务重启后，手机上的撤销会用不了；这时请到电脑上的〔项目〕→ 这个项目 →〔历史版本…〕，找剪之前自动留下的「Before mobile cut」。它存的是当时整个项目的已保存版本，恢复会换掉整个时间线（不只是刚剪的那一段）；请先核对版本时间和项目名，再点「Restore…」并再点一次确认。",
     undone: "撤销了。",
     redone: "重做了。",
     exporting: (p) => "电脑正在导出… " + p + "%。可以离开这个页面，导出不会停。",
@@ -68,18 +68,35 @@
     view: null,            // the open project's timeline (mobile-open)
     t: 0, zoom: 1, center: 0,
     inPoint: null, outPoint: null,
+    rejection: "",
     sample: null,          // {job, src, url, start, end, revision}
     preview: null,         // the last preview status
-    exportJob: null,
+    exportJob: null, exportPending: false, refreshGeneration: 0, projectGeneration: 0,
     busy: false, active: true, playing: false, dragging: false,
     timers: { preview: null, export: null },
   };
   const video = $("video");
+  const retry = $("reload").cloneNode(true);
+  retry.id = "reloadEditor";
+  retry.hidden = true;
+  $("marks").after(retry);
+  retry.addEventListener("click", () => { if (S.rejection && !S.busy) refresh(); });
 
   function say(text, isError) {
     const el = $("status");
+    // Let the full recovery instructions scroll with the controls after a cut.
+    const reveal = S.rejection && retry.hidden;
+    retry.hidden = !S.rejection;
+    if (text && (text.length > 80 || S.rejection) && S.view) {
+      $("marks").after(el);
+      el.style.position = "static";
+    } else if (el.parentElement !== document.body) {
+      document.body.append(el);
+      el.style.position = "";
+    }
     el.textContent = text || "";
     el.classList.toggle("error", !!isError);
+    if (reveal) retry.scrollIntoView({ block: "nearest" });
   }
   const fail = (a) => say((a && a.message) || TEXT.silent, true);
   function show(screen) {
@@ -117,14 +134,34 @@
   }
 
   /* ── opening a project ── */
+  function invalidateProject() {
+    S.rejection = "";
+    S.projectGeneration++;
+    S.refreshGeneration++;
+    S.busy = S.dragging = false;
+    S.inPoint = S.outPoint = null;
+    cancelSplit();
+    stopPlaying(); stopPolling(); invalidatePreview();
+    S.view = null;
+    showExport(null);
+  }
   function take(a) {
     const before = S.view;
+    const changed = before && (before.session !== a.session || before.project !== a.project);
+    if (changed) {
+      invalidateProject();
+      S.t = S.center = 0; S.zoom = 1;
+      say("");
+    }
     S.view = { session: a.session, project: a.project, code: a.code || "", revision: a.revision || 0, fps: a.fps || 30, duration: a.duration || 0,
       tracks: Array.isArray(a.tracks) ? a.tracks : [], clips: Array.isArray(a.clips) ? a.clips : [], clipsTotal: a.clipsTotal || 0,
       editorOpen: !!a.editorOpen, previewAllowed: a.previewAllowed === true, editEnabled: a.editEnabled === true, steps: a.steps || { undo: 0, redo: 0 } };
     if (!before || before.revision !== S.view.revision) { S.inPoint = S.outPoint = null; }
-    if (!S.view.previewAllowed || (before && (before.session !== S.view.session ||
-        before.project !== S.view.project || before.revision !== S.view.revision))) {
+    if (S.rejection && before && before.revision !== S.view.revision) {
+      S.rejection = "";
+      say("");
+    }
+    if (!changed && (!S.view.previewAllowed || (before && before.revision !== S.view.revision))) {
       stopPlaying(); invalidatePreview();
     }
     S.t = M.clamp(S.t, 0, S.view.duration);
@@ -133,6 +170,11 @@
     $("timelineHint").textContent = (S.view.editorOpen ? TEXT.hintEditor : TEXT.hintNoEditor) +
       (S.view.clipsTotal > S.view.clips.length ? " 这里画出了前 " + S.view.clips.length + " 段，共 " + S.view.clipsTotal + " 段。" : "");
     draw();
+    if (changed) {
+      show("editor");
+      draft.write({ session: S.view.session, t: 0 });
+      pollPreview(); pollExport();
+    }
   }
   async function openProject(session, t) {
     if (S.busy) return;
@@ -144,14 +186,25 @@
     S.view = null; S.t = t || 0; S.zoom = 1; S.center = 0; S.preview = null; S.exportJob = null;
     take(a);
     show("editor"); say("");
+    resetSplit();
     draft.write({ session, t: S.t });
     showExport(null);
     pollPreview(); pollExport();
   }
   async function refresh() {
-    if (!S.view) return;
-    const a = await ask("open", { session: S.view.session });
-    if (a.ok && S.view && a.session === S.view.session) take(a);
+    const view = S.view;
+    if (!view || !S.active || pageHidden) return;
+    const generation = ++S.refreshGeneration;
+    const a = await ask("open", { session: view.session });
+    if (generation !== S.refreshGeneration || !S.view) return;
+    // A newer edit supersedes a stale read of this project, not a task rebind.
+    if (S.view !== view && (!a.ok || a.project === view.project)) return;
+    if (a.ok && a.session === view.session) {
+      if (a.project === view.project && a.revision < view.revision) return;
+      take(a);
+      if (S.rejection) say(S.rejection, true);
+    }
+    else if (!a.ok && S.rejection) fail(a);
     else if (!a.ok && a.code !== "SILENT") { fail(a); if (a.code === "NO_SUCH_TASK" || a.code === "PROJECT_CHANGED") leave(); }
   }
   function releasePreview(session) {
@@ -160,9 +213,9 @@
   }
   function leave() {
     const session = S.view ? S.view.session : null;
-    stopPlaying(); stopPolling(); invalidatePreview();
+    invalidateProject();
     releasePreview(session);
-    S.view = null; draft.write(null);
+    draft.write(null);
     loadList(null);
   }
 
@@ -179,7 +232,12 @@
     }
     const tracks = $("tracks"); tracks.textContent = "";
     const rows = new Map();
-    for (const name of (v.tracks.length ? v.tracks : [""]).slice(0, 8)) { const r = document.createElement("div"); r.className = "track"; rows.set(name, r); tracks.append(r); }
+    for (const name of (v.tracks.length ? v.tracks : [""]).slice(0, 8)) {
+      const r = document.createElement("div");
+      r.className = "track";
+      r.style.height = "auto";
+      rows.set(name, r); tracks.append(r);
+    }
     for (const c of v.clips) {
       const at = M.place(c.start, c.duration, view), row = rows.get(c.track);
       if (!at || !row) continue;
@@ -223,9 +281,10 @@
     $("zoomOut").disabled = S.zoom <= 1;
     $("zoomIn").disabled = S.zoom >= M.maxZoom(v.duration);
     const running = S.exportJob && S.exportJob.status === "running";
-    $("export").disabled = empty || !!running;
-    $("preset").disabled = !!running;
-    $("cancelExport").hidden = !running;
+    $("export").disabled = empty || !!running || S.exportPending;
+    $("preset").disabled = !!running || S.exportPending;
+    $("cancelExport").hidden = !running || !S.exportJob.job;
+    $("cancelExport").disabled = S.exportPending;
   }
   function sampleAt() { return S.sample && S.sample.url ? M.sampleTime(S.t, S.sample, S.view.revision) : null; }
   function drawCover() {
@@ -275,6 +334,81 @@
     ask("seek", { session: S.view.session, t: S.t }, 8000);   // best effort; the phone keeps its own playhead
   }
   const tl = $("timeline");
+  /* The split belongs to this page only. Keep the time axis independent. */
+  const monitor = video.parentElement;
+  const splitRow = document.createElement("div"), grip = document.createElement("div");
+  const reset = document.createElement("button"), line = document.createElement("span");
+  splitRow.style.cssText = "display:flex;align-items:center;gap:8px;margin-top:6px;overflow-anchor:none";
+  grip.id = "splitter";
+  grip.tabIndex = 0;
+  grip.setAttribute("role", "separator");
+  grip.setAttribute("aria-label", "调整预览和时间线高度");
+  grip.setAttribute("aria-orientation", "horizontal");
+  grip.setAttribute("aria-controls", "video timeline");
+  grip.style.cssText = "flex:1;min-width:44px;height:44px;display:grid;place-items:center;touch-action:none;user-select:none;cursor:row-resize";
+  line.style.cssText = "height:5px;width:66%;max-width:112px;border-radius:4px;background:var(--mc-dim)";
+  grip.append(line);
+  reset.id = "resetSplit"; reset.type = "button"; reset.className = "quiet";
+  reset.textContent = "恢复默认";
+  reset.style.minWidth = "44px";
+  splitRow.append(grip, reset);
+  monitor.after(splitRow);
+  monitor.style.maxHeight = "none";
+  monitor.style.aspectRatio = "auto";
+  $("tracks").style.height = "calc(100% - 22px)";
+  $("tracks").style.gridAutoRows = "minmax(0, 1fr)";
+
+  const minPreview = 120, minTimeline = 100;
+  let splitRatio = null, splitDrag = null;
+  function splitBounds() {
+    const total = M.clamp(Math.round(window.innerHeight * 0.6), 300, 600);
+    const max = total - minTimeline;
+    const initial = M.clamp(Math.round(monitor.clientWidth * 9 / 16), minPreview + 24, max - 24);
+    return { total, max, initial };
+  }
+  function layoutSplit(requestedHeight) {
+    const { total, max, initial } = splitBounds();
+    const saved = splitRatio == null ? initial : minPreview + Math.round(splitRatio * (max - minPreview));
+    const height = M.clamp(requestedHeight == null ? saved : requestedHeight, minPreview, max);
+    monitor.style.height = height + "px";
+    tl.style.height = (total - height) + "px";
+    grip.setAttribute("aria-valuemin", String(minPreview));
+    grip.setAttribute("aria-valuemax", String(max));
+    grip.setAttribute("aria-valuenow", String(height));
+    return (height - minPreview) / (max - minPreview);
+  }
+  function cancelSplit() {
+    const drag = splitDrag;
+    splitDrag = null;
+    if (drag && grip.hasPointerCapture(drag.id)) grip.releasePointerCapture(drag.id);
+    if (S.view) layoutSplit();
+  }
+  function resetSplit() { splitRatio = null; cancelSplit(); }
+  reset.addEventListener("click", resetSplit);
+  grip.addEventListener("pointerdown", e => {
+    if (splitDrag || !S.view || !S.active || pageHidden || e.button !== 0 || !e.isPrimary) return;
+    grip.setPointerCapture(e.pointerId);
+    splitDrag = { id: e.pointerId, y: e.clientY, height: monitor.offsetHeight };
+    e.preventDefault();
+  });
+  function moveSplit(e) {
+    if (!splitDrag || e.pointerId !== splitDrag.id) return;
+    const ratio = layoutSplit(splitDrag.height + e.clientY - splitDrag.y);
+    if (e.type === "pointerup") { splitRatio = ratio; cancelSplit(); }
+  }
+  grip.addEventListener("pointermove", moveSplit);
+  grip.addEventListener("pointerup", moveSplit);
+  for (const type of ["pointercancel", "lostpointercapture"]) {
+    grip.addEventListener(type, e => { if (splitDrag?.id === e.pointerId) cancelSplit(); });
+  }
+  grip.addEventListener("keydown", e => {
+    if (splitDrag || !S.view) return;
+    const height = monitor.offsetHeight;
+    const next = { ArrowUp: height - 12, ArrowDown: height + 12, Home: minPreview, End: splitBounds().max };
+    if (!Object.hasOwn(next, e.key)) return;
+    e.preventDefault();
+    splitRatio = layoutSplit(next[e.key]);
+  });
   function pointerTime(e) {
     const r = tl.getBoundingClientRect();
     return M.timeAt(e.clientX - r.left, r.width, viewNow(), S.view.duration, S.view.fps);
@@ -377,7 +511,11 @@
       if (previewFetch === controller) previewFetch = null;
     }
   }
-  function stopPolling() { clearTimeout(S.timers.preview); clearTimeout(S.timers.export); S.timers.preview = S.timers.export = null; }
+  function stopPolling() {
+    clearTimeout(S.timers.preview);
+    S.timers.preview = null;
+    invalidateExportRequest();
+  }
   async function pollPreview() {
     clearTimeout(S.timers.preview);
     const view = S.view, generation = previewGeneration;
@@ -410,16 +548,22 @@
   $("markOut").addEventListener("click", () => { S.outPoint = S.t; drawMarks(); drawButtons(); });
   async function change(type, body, done) {
     if (S.busy || !S.view) return;
+    const generation = S.projectGeneration;
+    S.rejection = "";
     S.busy = true; stopPlaying(); drawButtons(); say("");
     const a = await ask(type, Object.assign({ session: S.view.session, project: S.view.project }, body), 60000);
+    if (generation !== S.projectGeneration || !S.view) return;
     S.busy = false;
-    if (!S.view) return;
     if (!a.ok) {
+      S.rejection = a.message || TEXT.silent;
       fail(a);
       if (a.code === "NO_SUCH_TASK" || a.code === "PROJECT_CHANGED") { leave(); return; }
       drawButtons();
       refresh();   // read what is there now (a request that got no answer may still have landed)
       return;
+    }
+    if (a.session !== S.view.session || a.project !== S.view.project || a.revision < S.view.revision) {
+      drawButtons(); refresh(); return;
     }
     take(a); done(a);
   }
@@ -432,6 +576,20 @@
   $("redo").addEventListener("click", () => change("redo", { baseRevision: S.view.revision }, () => { seek(S.t); say(TEXT.redone); }));
 
   /* ── export ── */
+  // Leaving a page invalidates its replies, never the computer's background job.
+  let exportGeneration = 0;
+  function invalidateExportRequest() {
+    clearTimeout(S.timers.export);
+    S.timers.export = null;
+    S.exportPending = false;
+    exportGeneration++;
+  }
+  function beginExportRequest() {
+    invalidateExportRequest();
+    const generation = exportGeneration, { session, project } = S.view;
+    return () => generation === exportGeneration && S.active && !pageHidden &&
+      S.view?.session === session && S.view.project === project;
+  }
   function showExport(x) {
     S.exportJob = x && x.status && x.status !== "none" ? x : null;
     const meter = $("exportMeter"), text = $("exportText"), j = S.exportJob;
@@ -446,27 +604,35 @@
     if (S.view) drawButtons();
   }
   async function pollExport() {
-    clearTimeout(S.timers.export);
-    if (!S.view || !S.active) return;
-    const session = S.view.session;
-    const a = await ask("export-status", { session }, 20000);
-    if (!S.view || S.view.session !== session) return;
+    if (!S.view || !S.active || pageHidden || S.exportPending) return;
+    const current = beginExportRequest();
+    const a = await ask("export-status", { session: S.view.session, project: S.view.project }, 20000);
+    if (!current()) return;
+    if (a.ok && a.project && a.project !== S.view.project) { showExport(null); return; }
     if (a.ok) showExport(a);
     if ((a.ok && a.status === "running") || (!a.ok && S.exportJob && S.exportJob.status === "running")) S.timers.export = setTimeout(pollExport, 2000);
   }
   $("export").addEventListener("click", async () => {
-    if (!S.view) return;
-    $("export").disabled = true; say("");
+    if (!S.view || !S.active || pageHidden || S.exportPending || S.exportJob?.status === "running") return;
+    const current = beginExportRequest();
+    S.exportPending = true; drawButtons(); say("");
     const a = await ask("export-start", { session: S.view.session, project: S.view.project, preset: $("preset").value }, 60000);
-    if (!S.view) return;
-    if (!a.ok) { fail(a); drawButtons(); return; }
+    if (!current()) return;
+    S.exportPending = false;
+    if (!a.ok) { fail(a); drawButtons(); pollExport(); return; }
+    if (a.project && a.project !== S.view.project) { showExport(null); return; }
     showExport(a);
     if (a.already) say(TEXT.already);
     S.timers.export = setTimeout(pollExport, 1500);
   });
   $("cancelExport").addEventListener("click", async () => {
-    if (!S.view) return;
-    const a = await ask("export-cancel", { session: S.view.session }, 20000);
+    if (!S.view || !S.active || pageHidden || S.exportPending || S.exportJob?.status !== "running" || !S.exportJob.job) return;
+    const current = beginExportRequest();
+    S.exportPending = true; drawButtons();
+    const a = await ask("export-cancel", { session: S.view.session, project: S.view.project, job: S.exportJob.job }, 20000);
+    if (!current()) return;
+    S.exportPending = false; drawButtons();
+    if (a.code === "EXPORT_JOB_CHANGED") showExport(null);
     if (!a.ok) fail(a);
     pollExport();
   });
@@ -479,13 +645,19 @@
     try {
       mobile.onLifecycle((active) => {
         S.active = active;
-        if (!active) { stopPlaying(); stopPolling(); invalidatePreview(); return; }
+        cancelSplit();
+        if (!active) { S.refreshGeneration++; stopPlaying(); stopPolling(); invalidatePreview(); return; }
         if (S.view) { refresh(); pollPreview(); pollExport(); }
       });
     } catch (e) { /* older app */ }
   }
-  document.addEventListener("visibilitychange", () => { if (document.hidden) stopPlaying(); });
+  document.addEventListener("visibilitychange", () => {
+    cancelSplit();
+    if (document.hidden) { S.refreshGeneration++; stopPlaying(); }
+  });
   window.addEventListener("pagehide", () => {
+    S.refreshGeneration++;
+    cancelSplit();
     pageHidden = true;
     stopPlaying(); stopPolling(); invalidatePreview();
     if (S.view) releasePreview(S.view.session);
@@ -494,7 +666,8 @@
     pageHidden = false;
     if (event.persisted && S.view) { refresh(); pollPreview(); pollExport(); }
   });
-  window.addEventListener("resize", () => { if (S.view) draw(); });
+  window.addEventListener("resize", () => { cancelSplit(); if (S.view) draw(); });
+  window.addEventListener("orientationchange", () => { S.refreshGeneration++; cancelSplit(); });
 
   (async () => {
     try { await fetch("/wake"); } catch (e) { /* not in the phone app */ }
